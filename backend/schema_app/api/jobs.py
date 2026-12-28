@@ -127,7 +127,7 @@ async def jobs_execute(job_id: int, ctx: CtxDep, req: Annotated[ExecuteRequest |
         ids = await asyncio.to_thread(resolve)
         if not ids:
             raise ApiError(409, "nothing to execute: no matched or approved items match the filter")
-        req = ExecuteRequest(item_ids=ids, mode=req.mode)
+        req = req.model_copy(update={"item_ids": ids, "q": None})
     return await pipeline_of(ctx).execute_job(job_id, req)
 
 

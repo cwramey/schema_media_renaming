@@ -32,7 +32,7 @@ media.
 | Container path | jlesage/filebot | Schema | Reuse the host folder? |
 |---|---|---|---|
 | `/config` | FileBot's settings, license file, `history.xml`, cache | `schema.db`, `cache.sqlite3`, `trash/`, `secret.key` | **No.** Give Schema its own folder (e.g. `/mnt/user/appdata/schema`). Keep FileBot's folder as a backup. |
-| `/storage` | Media visible in the FileBot UI | Media Schema may read/write (add it to **Allowed roots**) | Yes, same host path |
+| `/storage` | Media visible in the FileBot UI | Media Schema may read/write (add it to **Folders Schema may touch**) | Yes, same host path |
 | `/watch` | AMC input folder | Optional watch folder | Yes, same host path |
 | `/output` | AMC output folder (library) | Optional library root | Yes, same host path |
 | Port | `5800` (web VNC), `5900` (VNC) | `8420` (web UI, API, webhooks) | Different ports, so both can run at once |
@@ -54,7 +54,7 @@ keep their ownership.
 1. **Start Schema next to FileBot** with the same `/storage`, `/watch` and `/output` mounts (see
    `docker-compose.yml` or `deploy/unraid/schema.xml`). For a hard guarantee during the shadow
    week, mount the media read-only: `-v /mnt/user:/storage:ro`.
-2. In Schema, set **Settings → Default mode = test**. Test mode plans, matches, renders and
+2. In Schema, set **Settings → Moving and cleanup → Only pretend (test run)** (mode `test`). Test mode plans, matches, renders and
    validates every item but never touches a file.
 3. Let Schema see the same new downloads as FileBot:
    * **Webhooks (recommended):** add the Schema hook to SABnzbd/qBittorrent (§6). They fire while
@@ -75,26 +75,26 @@ options. Look up the ones your setup passes (usually in the container's AMC cust
 
 | AMC / FileBot CLI option | Schema equivalent |
 |---|---|
-| `--action move\|copy\|keeplink\|symlink\|hardlink\|test` | Settings → **Default mode** (same names), per job, per watch folder |
+| `--action move\|copy\|keeplink\|symlink\|hardlink\|test` | Settings → **Moving and cleanup** (move, copy, link or pretend), per job, per downloads folder |
 | `--action clone` / `duplicate` | Not in v1. Use `hardlink` (same filesystem) or `copy` |
 | `--conflict skip` (FileBot's default) | Conflict policy **skip** (item goes to Review with `destination_exists`) |
 | `--conflict replace` / `override` | **overwrite**. The old file goes to the trash, as FileBot does |
 | `--conflict auto` | **upgrade** (see §5.2 for the ranking) |
 | `--conflict index` | **index** (`Name (1).mkv`, or `Name - Version 2.mkv` in the movie's own folder, not FileBot's `Name.1.mkv`) |
 | `--conflict fail` | **fail** |
-| `--output /output` | **Library roots** per kind (movie / series / anime) |
-| `--def movieFormat=…` / `seriesFormat=…` / `animeFormat=…` | **Formats**: import each into the Format builder and set it as the default for its kind (§7) |
+| `--output /output` | **Settings → Folders → Finished files go here**, per kind (movie / series / anime) |
+| `--def movieFormat=…` / `seriesFormat=…` / `animeFormat=…` | **Formats**: import each into the naming editor (Settings → Names → More options) and set it as the default for its kind (§7) |
 | `--def ut_dir=… ut_kind=… ut_title=… ut_label=…` (download client hand-off) | Webhooks: `/api/webhooks/sabnzbd`, `/qbittorrent`, `/generic`; category → kind map |
-| `--db` / `--def seriesDB/animeDB/movieDB` | Settings → **Providers**: priority order per kind, with automatic fallback |
+| `--db` / `--def seriesDB/animeDB/movieDB` | Settings → **Connections → Which source to ask first**, per kind, with automatic fallback |
 | `--order Airdate\|DVD\|Absolute` | Per item **episode order** override (aired / dvd / absolute); anime absolute → seasonal mapping is automatic |
-| `--lang` | Settings → **Language** |
-| `-non-strict` | Settings → **Minimum confidence** (lower it to auto-accept more; items below it wait in Review) |
+| `--lang` | Settings → **Names → Language for titles** |
+| `-non-strict` | Settings → **When to ask you → How sure does it have to be?** (less sure accepts more by itself; the rest waits on Home) |
 | `--def excludeList=…` | Not needed. Schema remembers what it reported and its journal shows what ran; files left over stay in Review |
 | `--def ignore=<regex>` / `minFileSize` / `minLengthMS` | Watch folder **ignore patterns**; samples and extras are skipped by `skip_samples` / `skip_extras` |
 | `--def clean=y` / `deleteAfterExtract` | Not in v1. Schema never deletes files |
 | `--def unsorted=y` | Unmatched files stay in place and wait in **Review** |
-| `--def plex=host:token` | Settings → **Media servers → Plex** (URL + token); refreshes only the touched folders |
-| `--def jellyfin=…` / `emby=host:apikey` | Settings → **Media servers → Jellyfin / Emby** |
+| `--def plex=host:token` | Settings → **Connections → Where you watch → Plex** (URL + token); refreshes only the touched folders |
+| `--def jellyfin=…` / `emby=host:apikey` | Settings → **Connections → Where you watch → Jellyfin / Emby** |
 | `--def kodi=host` | Not in v1 (planned) |
 | `--def artwork=y`, `--apply artwork\|nfo\|url\|cover` | Not in v1; let Plex/Jellyfin/Emby fetch artwork and metadata |
 | `--def subtitles=…`, `--apply subtitles\|srt` | Not in v1 (planned). Existing subtitles travel with the video as sidecars |
@@ -129,7 +129,7 @@ failed step (for example a subtitle that can't move) rolls back the steps before
   of the same file) as *already done* and leaves both untouched, whatever the policy. It compares
   sizes first and reads the content only when they match; it doesn't require matching mtimes.
 * **replace → overwrite.** Both move the old file to a trash folder instead of deleting it (Schema can
-  delete it after a number of days: **Settings → Moving files → Delete replaced files**).
+  delete it after a number of days: **Settings → Moving and cleanup → Delete replaced files**).
   Schema's trash is `/config/trash/<date>/…` when that's on the same disk, otherwise
   `<library root>/.schema-trash/…` on the media's own disk (no 40 GB copies into app data). Undo
   restores it.
@@ -184,7 +184,7 @@ format. Typical results:
 | Optional segments | `{' - ' + t}`, `{edition}` | Works: a block whose binding is missing renders empty |
 | Groovy operators | `?:`, `? :`, `&&`, `\|\|`, `==`, `+` | Work |
 | Fallbacks | `{any{t}{'Episode ' + e}}`, `{allOf{vf}{vc}.join(' ')}` | Work |
-| String methods | `.pad(2)`, `.colon(' - ')`, `.upperInitial()`, `.lowerTrail()`, `.replaceAll(/[!?]/, '')`, `.sortName()`, `.ascii()`, `.truncate(n)`, `.replaceTrailingBrackets()` | Work (the catalog in the Format builder lists every supported method) |
+| String methods | `.pad(2)`, `.colon(' - ')`, `.upperInitial()`, `.lowerTrail()`, `.replaceAll(/[!?]/, '')`, `.sortName()`, `.ascii()`, `.truncate(n)`, `.replaceTrailingBrackets()` | Work (the catalog in the naming editor lists every supported method) |
 | Regex literals and GStrings | `/[!?]+$/`, `"S${s.pad(2)}"` | Work |
 | Lists | `{[vf, vc, ac].join(' ')}`, `{tags}` | Work |
 | Media-server presets | `{plex}`, `{plex.id}`, `{jellyfin}`, `{emby}`, `{kodi}` | Work, **without** FileBot's top-level `Movies/` / `TV Shows/` folder (library roots replace it) |
@@ -213,8 +213,8 @@ server handle artwork and metadata.
 - [ ] Back up FileBot's `/config` folder (license, `history.xml`, settings).
 - [ ] Start Schema with its **own** `/config` folder and the same `/storage` (and `/watch`,
       `/output`) mounts; `PUID`/`PGID` (or `USER_ID`/`GROUP_ID`) and `UMASK` as before.
-- [ ] Create the admin account; set **Allowed roots** (`/storage`, `/watch`, `/output`).
-- [ ] Set **Library roots** per kind from your AMC `--output` plus the format's top-level folder
+- [ ] Create the admin account; set **Folders Schema may touch** (`/storage`, `/watch`, `/output`).
+- [ ] Set **Finished files go here** per kind from your AMC `--output` plus the format's top-level folder
       (e.g. `/output/Movies`, `/output/TV Shows`, `/output/Anime`).
 - [ ] Enter provider keys; set provider priority to match the databases FileBot used (5.3.0
       defaults series *and* anime to TheMovieDB::TV).

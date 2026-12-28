@@ -2,8 +2,9 @@
 
 Everything here is synchronous and takes an open ``Session`` (the route runs in the threadpool).
 It is polled every few seconds, so it reads a handful of narrow, indexed queries: no per-item
-round trips and no candidate blobs (the matched title, year, kind and episode are columns of
-``job_items``; lanes are read newest-first per status from the ``(status, updated_at)`` index).
+round trips, and candidate blobs only for the shown cards that ask about the match (the matched title,
+year, kind and episode are columns of ``job_items``; lanes are read newest-first per status from the
+``(status, updated_at)`` index).
 
 "Needs review" rules
 --------------------
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import functools
 import os
+import stat
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -34,8 +36,11 @@ from sqlalchemy.orm import Session, aliased
 
 from schema_app.api_models import (
     AppSettings,
+    FileFacts,
     HomeAction,
+    HomeCompareOut,
     HomeMediaServer,
+    HomeOption,
     HomeOut,
     HomeStatus,
     HomeWatchFolder,
@@ -48,10 +53,20 @@ from schema_app.api_models import (
     RenamingCard,
 )
 from schema_app.core import parser as parser_mod
+from schema_app.core.format.bindings import _vf_from_dims
 from schema_app.db import utcnow
-from schema_app.domain import ProviderStatus
+from schema_app.domain import ProbeInfo, ProviderStatus
 from schema_app.models import Event, HomeDismissal, Job, JobItem, Operation, WatchFolder, card_kind
-from schema_app.services.jobs import ACTIVE_JOB_STATUSES, already_handled, watch_folder_out
+from schema_app.services import fileops
+from schema_app.services import probe as probe_mod
+from schema_app.services.jobs import (
+    ACTIVE_JOB_STATUSES,
+    already_handled,
+    get_item,
+    load_details,
+    probe_of,
+    watch_folder_out,
+)
 
 NEEDS_YOU_MAX = 50
 EVENT_SCAN = 200  # newest error events looked at for event cards
@@ -116,6 +131,19 @@ class ItemFacts:
     @property
     def title(self) -> str:
         return self.candidate_title or self.parsed_title or PurePath(self.filename).stem
+
+    @property
+    def runnable(self) -> bool:
+        """It has a match and a name: it could be moved as it is."""
+        return bool(self.candidate_title and self.proposed_path)
+
+    @property
+    def episode_of(self) -> tuple[str | None, int | None, int | None]:
+        """(show, season, episode) of a matched episode, else three Nones."""
+        if not self.candidate_title or not isinstance(self.cand_episode, int):
+            return None, None, None
+        season = self.cand_season if isinstance(self.cand_season, int) else 1
+        return self.candidate_title, season, self.cand_episode
 
     @property
     def full_title(self) -> str | None:
@@ -209,7 +237,7 @@ def item_reason(fact: ItemFacts) -> tuple[str, str, HomeAction | None]:
     """(reason_code, plain-English reason, primary action) of an item card."""
     w = fact.warnings
     cand = fact.candidate_title
-    runnable = bool(cand and fact.proposed_path)
+    runnable = fact.runnable
     if fact.status == ItemStatus.ERROR.value:
         message = friendly_error(fact.error)
         if _has(w, "source_missing") or message == SOURCE_MISSING_REASON:
@@ -267,6 +295,73 @@ def item_reason(fact: ItemFacts) -> tuple[str, str, HomeAction | None]:
     if runnable:
         return "low_confidence", f"Check this is {cand}", HomeAction(label=f"Use {cand}", action="approve")
     return "error", "This file needs a look", None
+
+
+# Questions about the match itself: the card offers the stored suggestions as answers.
+_MATCH_QUESTIONS = frozenset({"low_confidence", "no_match", "episode_mismatch"})
+
+
+def _options(candidates: Iterable[dict[str, Any]]) -> list[HomeOption]:
+    """The stored (JSON) suggestions of an item as answers, best first."""
+    out: list[HomeOption] = []
+    for c in candidates:
+        if not c.get("id") or not c.get("title"):
+            continue
+        episode = next(iter(c.get("episodes") or []), {})
+        media = c.get("movie") or c.get("series") or {}
+        out.append(HomeOption(
+            id=c["id"], title=c["title"], year=c.get("year"), kind=card_kind(c.get("kind")),  # type: ignore[arg-type]
+            season=episode.get("season"), episode=episode.get("episode"), score=float(c.get("score") or 0.0),
+            poster_url=media.get("poster_url"),
+        ))  # fmt: skip
+    return out
+
+
+def _add_options(session: Session, cards: Sequence[NeedsYouCard]) -> None:
+    asking = {c.item_id: c for c in cards if c.item_id is not None and c.reason_code in _MATCH_QUESTIONS}
+    if asking:
+        for item_id, detail in load_details(session, asking).items():
+            asking[item_id].options = _options(detail.candidates or [])
+
+
+# --------------------------------------------------------------------------- the two copies of a conflict
+
+
+@functools.lru_cache(maxsize=512)
+def _probed(path: str, _size: int, _mtime_ns: int) -> ProbeInfo | None:
+    return probe_mod.probe(path, timeout=8.0) if probe_mod.available() else None
+
+
+def file_facts(path: str, known: ProbeInfo | None = None) -> FileFacts | None:
+    """Size and picture of one file, or None when there is no such file. The name is read first; a file
+    Schema named itself says nothing about its picture, so then the file is asked."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    try:
+        quality = parser_mod.parse(path).quality
+        resolution, hdr = quality.resolution, bool(quality.hdr)
+    except Exception:
+        resolution, hdr = None, False
+    if resolution is None:
+        media = known or _probed(path, info.st_size, info.st_mtime_ns)
+        if media is not None:
+            resolution, hdr = _vf_from_dims(media.width, media.height), hdr or bool(media.hdr)
+    return FileFacts(path=path, name=os.path.basename(path), size=info.st_size, resolution=resolution, hdr=hdr)
+
+
+def compare_copies(session: Session, item_id: int) -> HomeCompareOut:
+    """The new file of an item and the one already at its destination. Asked by the card that shows them,
+    not part of the board: it reads both files."""
+    item = get_item(session, item_id)
+    source, destination = item.source_path, item.proposed_path
+    known = probe_of(load_details(session, [item_id]).get(item_id))
+    session.rollback()  # reading the files can take a moment: hold no database snapshot meanwhile
+    occupant = fileops.existing_destination(destination) if destination else None
+    return HomeCompareOut(existing=file_facts(occupant) if occupant else None, incoming=file_facts(source, known))
 
 
 @functools.lru_cache(maxsize=16384)  # keyed by path; above the files a big download folder holds at once
@@ -417,10 +512,13 @@ def _item_cards(session: Session, settings: AppSettings, now: datetime) -> tuple
     rows = newest_rows(session, ITEM_COLUMNS, listed, NEEDS_STATUSES, NEEDS_YOU_MAX)
     for fact in item_facts(session, rows):
         code, reason, primary = item_reason(fact)
+        _show, season, episode = fact.episode_of
         cards.append(NeedsYouCard(key=f"item:{fact.id}", kind="item", item_id=fact.id, job_id=fact.job_id,
                                   title=fact.filename, reason=reason, reason_code=code, primary=primary,  # type: ignore[arg-type]
-                                  candidate_title=fact.candidate_title,
+                                  candidate_title=fact.candidate_title, season=season, episode=episode,
                                   confidence=fact.confidence if fact.selected_id else None,
+                                  media=fact.kind, can_add=fact.runnable,  # type: ignore[arg-type]
+                                  can_replace=fact.runnable and _has(fact.warnings, "destination_exists"),
                                   ts=fact.updated_at))  # fmt: skip
     hours = settings.clear_solved_after_hours
     if hours == 0:
@@ -535,13 +633,12 @@ def _library(session: Session) -> LibrarySummary:
     for op in ops:
         fact = facts.get(op.item_id) if op.item_id is not None else None
         title = (fact.full_title if fact else None) or PurePath(op.destination).stem
-        episode = fact.cand_episode if fact and fact.candidate_title and isinstance(fact.cand_episode, int) else None
-        season = (fact.cand_season if isinstance(fact.cand_season, int) else 1) if fact and episode is not None else None
-        recent.append(LibraryCard(operation_id=op.id, title=title, kind=fact.kind if fact else "unknown",  # type: ignore[arg-type]
+        show, season, episode = fact.episode_of if fact else (None, None, None)
+        recent.append(LibraryCard(operation_id=op.id, item_id=op.item_id, title=title, kind=fact.kind if fact else "unknown",  # type: ignore[arg-type]
                                   destination=op.destination, ts=op.created_at, bytes=op.bytes or 0,
                                   can_undo=bool(op.result) and op.job_id not in active,
-                                  show=fact.candidate_title if fact and episode is not None else None,
-                                  season=season, episode=episode))  # fmt: skip
+                                  mode=op.mode, replaced=bool(op.replaced),
+                                  show=show, season=season, episode=episode))  # fmt: skip
     return LibrarySummary(recent=recent, total_files=total_files, total_bytes=total_bytes)
 
 
@@ -577,6 +674,7 @@ def build_home(session: Session, settings: AppSettings, *, watch: Any, providers
     item_cards, item_count = _item_cards(session, settings, now)
     event_cards = _event_cards(session, settings, now)
     cards = sorted([*item_cards, *event_cards], key=lambda c: c.ts, reverse=True)[:NEEDS_YOU_MAX]
+    _add_options(session, cards)
     folders = {row.id: row for row in session.scalars(select(WatchFolder).order_by(WatchFolder.id))}
     watch_status = []
     for row in folders.values():
@@ -603,6 +701,7 @@ __all__ = [
     "build_home",
     "card_kind",
     "clear_vanished",
+    "compare_copies",
     "dismiss",
     "dismiss_all",
     "dismiss_many",

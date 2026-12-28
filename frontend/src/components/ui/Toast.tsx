@@ -16,14 +16,14 @@ const TONE: Record<ToastTone, string> = {
   error: 'text-danger',
 };
 
-/** Fixed toast stack. Bottom-right on desktop; above the tab bar on phones. */
+/** Fixed toast stack: bottom-right on desktop, along the bottom on phones. */
 export function ToastViewport() {
   const toasts = useToasts();
   return (
     <div
       aria-live="polite"
       aria-relevant="additions"
-      className="pointer-events-none fixed inset-x-3 bottom-20 z-[120] flex flex-col items-center gap-2 md:inset-x-auto md:bottom-4 md:right-4 md:items-end"
+      className="pointer-events-none fixed inset-x-3 bottom-4 z-[120] flex flex-col items-center gap-2 md:inset-x-auto md:bottom-4 md:right-4 md:items-end"
     >
       {toasts.map((t) => {
         const Icon = ICON[t.tone];
@@ -35,8 +35,8 @@ export function ToastViewport() {
           >
             <Icon className={cn('mt-0.5 h-4 w-4 shrink-0', TONE[t.tone])} aria-hidden />
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-medium text-ice-100">{t.title}</p>
-              {t.description && <p className="mt-0.5 break-words text-xs text-muted">{t.description}</p>}
+              <p className="text-[15px] font-medium leading-5 text-ice-100">{t.title}</p>
+              {t.description && <p className="mt-1 break-words text-sm text-mid">{t.description}</p>}
               {t.action && (
                 <button
                   type="button"
@@ -44,7 +44,7 @@ export function ToastViewport() {
                     t.action?.onClick();
                     dismissToast(t.id);
                   }}
-                  className="mt-2 text-xs font-semibold text-accent hover:underline"
+                  className="mt-2 text-sm font-semibold text-accent hover:underline"
                 >
                   {t.action.label}
                 </button>

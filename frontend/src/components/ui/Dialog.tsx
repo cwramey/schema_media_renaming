@@ -37,7 +37,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         tabIndex={-1}
         data-modal-panel
         className={cn(
-          'relative flex max-h-[92vh] w-full flex-col overflow-hidden border border-ink-800 bg-ink-900 shadow-raised',
+          'relative flex max-h-[92vh] w-full flex-col overflow-hidden border border-ink-800 bg-ink-900 text-[15px] leading-6 shadow-raised',
           'rounded-t-2xl animate-slide-up sm:rounded-2xl sm:animate-scale-in',
           DIALOG_SIZES[size],
           className,
@@ -45,11 +45,11 @@ export function Dialog({ open, onClose, title, description, children, footer, si
       >
         <header className="flex items-start gap-3 border-b border-ink-800 px-5 py-4">
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="text-[15px] font-semibold text-ice-100">
+            <h2 id={titleId} className="text-xl font-semibold leading-7 text-ice-100">
               {title}
             </h2>
             {description && (
-              <p id={descId} className="mt-1 text-[13px] text-muted">
+              <p id={descId} className="mt-1 text-[15px] leading-6 text-mid">
                 {description}
               </p>
             )}
@@ -58,7 +58,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         </header>
         {children && <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>}
         {footer && (
-          <footer className="pb-safe flex flex-wrap items-center justify-end gap-2 border-t border-ink-800 bg-ink-900 px-5 py-3">
+          <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-ink-800 bg-ink-900 px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
             {footer}
           </footer>
         )}
@@ -100,10 +100,10 @@ export function ConfirmDialog({
       size="sm"
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" size="xl" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant={tone === 'danger' ? 'danger' : 'primary'} onClick={onConfirm} loading={loading} data-autofocus>
+          <Button variant={tone === 'danger' ? 'danger' : 'primary'} size="xl" onClick={onConfirm} loading={loading} data-autofocus>
             {confirmLabel}
           </Button>
         </>
@@ -146,7 +146,7 @@ export function Drawer({ open, onClose, title, children, footer, width = '28rem'
         data-modal-panel
         style={phone ? undefined : { width }}
         className={cn(
-          'absolute flex flex-col border-ink-800 bg-ink-900 shadow-raised',
+          'dense absolute flex flex-col border-ink-800 bg-ink-900 shadow-raised',
           phone
             ? 'inset-x-0 bottom-0 max-h-[88vh] rounded-t-2xl border-t animate-slide-up'
             : cn('inset-y-0 max-w-[100vw] animate-slide-in-right', side === 'right' ? 'right-0 border-l' : 'left-0 border-r'),
@@ -161,7 +161,7 @@ export function Drawer({ open, onClose, title, children, footer, width = '28rem'
           <IconButton label="Close" icon={<X className="h-4 w-4" />} size="sm" onClick={onClose} tooltip={false} />
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
-        {footer && <footer className="pb-safe border-t border-ink-800 px-4 py-3">{footer}</footer>}
+        {footer && <footer className="border-t border-ink-800 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">{footer}</footer>}
       </div>
     </div>,
     document.body,

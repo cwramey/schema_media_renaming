@@ -246,7 +246,7 @@ export default function FormatBuilderPage() {
     <>
     <div className="mx-auto w-full max-w-[1600px] px-4 pt-4 md:px-6 md:pt-5">
       <Link
-        to="/settings#naming"
+        to="/settings#names"
         className="inline-flex items-center gap-1.5 rounded-md text-[13px] font-medium text-muted hover:text-ice-100"
       >
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
@@ -255,8 +255,8 @@ export default function FormatBuilderPage() {
     </div>
     <Page
       className="pt-2 md:pt-3"
-      title="Format builder"
-      description="FileBot-compatible naming formats with live validation. Paste an existing FileBot format to import it."
+      title="Naming editor"
+      description="For experts: write your own naming rule and see the result while you type. FileBot formats work here too."
       width="wide"
       actions={
         <Button leftIcon={<Plus className="h-4 w-4" />} onClick={() => replaceDraft(newFormat)}>

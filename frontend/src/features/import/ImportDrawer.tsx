@@ -29,7 +29,7 @@ const SOURCES_SHOWN = 200;
 
 /**
  * The import picker as a drawer (side sheet on desktop, bottom sheet on phones), opened from the
- * top bar's "Import files" button or any URL with `?import=1`. Nothing is fetched while closed.
+ * menu's "Add files" button or any URL with `?import=1`. Nothing is fetched while closed.
  */
 export function ImportDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   return open ? <ImportDrawerOpen onClose={onClose} /> : null;
@@ -133,7 +133,7 @@ function ImportDrawerOpen({ onClose }: { onClose: () => void }) {
     <Drawer
       open
       onClose={onClose}
-      title="Import files"
+      title="Add files"
       width="min(44rem, 100vw)"
       footer={
         <Button
@@ -145,22 +145,22 @@ function ImportDrawerOpen({ onClose }: { onClose: () => void }) {
           loading={create.isPending}
           onClick={submit}
         >
-          {sources.length === 0 ? 'Select files or folders' : `Match ${sources.length} source${sources.length === 1 ? '' : 's'}`}
+          {sources.length === 0 ? 'Choose files or folders first' : `Find titles for ${sources.length} item${sources.length === 1 ? '' : 's'}`}
         </Button>
       }
     >
       <div className="flex flex-col gap-6 p-4">
         <p className="text-[13px] text-muted">
-          Pick files or folders on the server. Schema matches them and shows you the new names before anything moves.
+          Choose files or folders on the server. Schema finds their titles and shows you the new names before anything moves.
         </p>
 
-        <Section icon={<FolderOpen />} title="Browse server" description="Folders are scanned recursively for videos.">
+        <Section icon={<FolderOpen />} title="Choose files" description="Pick a folder to add every video in it and in the folders inside.">
           <div className="overflow-hidden rounded-xl border border-ink-800">
             <FileBrowser selected={selectedSet} onToggle={toggle} onToggleMany={toggleMany} maxHeight="320px" />
           </div>
         </Section>
 
-        <Section icon={<ClipboardPaste />} title="Paste paths" description="One file or folder per line, as the server sees it.">
+        <Section icon={<ClipboardPaste />} title="Or paste a path" description="One file or folder per line, as the server sees it.">
           <Textarea
             mono
             rows={3}
@@ -179,7 +179,7 @@ function ImportDrawerOpen({ onClose }: { onClose: () => void }) {
         <section className="flex min-w-0 flex-col gap-2" aria-labelledby="import-sources">
           <div className="flex items-center justify-between gap-2">
             <h3 id="import-sources" className="text-[13px] font-semibold text-ice-100">
-              Sources ({selected.length})
+              Chosen ({selected.length})
             </h3>
             {selected.length > 0 && (
               <Button size="sm" variant="subtle" onClick={() => setSelected([])}>
@@ -189,7 +189,7 @@ function ImportDrawerOpen({ onClose }: { onClose: () => void }) {
           </div>
           <div className="rounded-xl border border-ink-800">
             {selected.length === 0 ? (
-              <EmptyState compact title="Nothing selected" description="Tick files or folders, or paste paths." />
+              <EmptyState compact title="Nothing chosen yet" description="Tick files or folders above, or paste a path." />
             ) : (
               <ul className="max-h-48 divide-y divide-ink-800 overflow-y-auto">
                 {selected.slice(0, SOURCES_SHOWN).map((p) => {

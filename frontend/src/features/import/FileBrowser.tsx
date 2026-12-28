@@ -157,7 +157,7 @@ export function FileBrowser({
           </Button>
         )}
         {onPickDir && listing && (
-          <Button size="sm" variant="secondary" onClick={() => onPickDir(listing.path)}>
+          <Button size="sm" variant="primary" onClick={() => onPickDir(listing.path)}>
             Use this folder
           </Button>
         )}

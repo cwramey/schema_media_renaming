@@ -1,10 +1,10 @@
 /**
  * Settings-only data helpers: autosave queues with optimistic cache updates, the save-status
- * store behind the "Changes save automatically" indicator, and backup/restore.
+ * store behind the "Changes save by themselves" note, and backup/restore.
  *
  * Every autosave runs serially per resource so responses can never arrive out of order.
- * Failures revert the optimistic change, toast with a Retry, and flip the indicator to
- * "Couldn't save — retry".
+ * Failures revert the optimistic change, toast with a Retry, and flip the note to
+ * "Couldn't save".
  */
 import { useCallback, useSyncExternalStore } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
@@ -27,6 +27,8 @@ import { KIND_PLURAL, type EditKind } from './mapping';
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 export interface SaveState {
   status: SaveStatus;
+  /** What was saved last ("the movies folder"). */
+  what?: string;
   retry: (() => void) | null;
 }
 
@@ -47,13 +49,13 @@ function trackStart() {
   setState({ status: 'saving', retry: null });
 }
 
-function trackDone() {
+function trackDone(what: string) {
   pending = Math.max(0, pending - 1);
   if (pending > 0 || state.status === 'error') return;
-  setState({ status: 'saved', retry: null });
+  setState({ status: 'saved', what, retry: null });
   savedTimer = setTimeout(() => {
     if (state.status === 'saved') setState({ status: 'idle', retry: null });
-  }, 4000);
+  }, 20_000);
 }
 
 function trackFail(what: string, error: unknown, retry: () => void) {
@@ -120,7 +122,7 @@ export function saveSettings(qc: QueryClient, fn: Updater, what = 'that setting'
       confirmed = saved;
       pendingUpdaters.splice(pendingUpdaters.findIndex((u) => u.id === id), 1);
       rebuild(qc);
-      trackDone();
+      trackDone(what);
       void qc.invalidateQueries({ queryKey: qk.home });
     } catch (e) {
       pendingUpdaters.splice(pendingUpdaters.findIndex((u) => u.id === id), 1);
@@ -176,7 +178,7 @@ export function useSaveProviders() {
           const saved = await api.put<ProvidersOut>('/providers', body);
           providersPending--;
           if (providersPending === 0) qc.setQueryData(qk.providers, saved);
-          trackDone();
+          trackDone(what);
           void qc.invalidateQueries({ queryKey: qk.home });
           return saved;
         } catch (e) {
@@ -225,20 +227,20 @@ export function useWatchFolderActions() {
   }, [qc]);
 
   const update = useCallback(
-    (id: number, patch: Partial<WatchFolderIn>, what = 'the watch folder') => {
+    (id: number, patch: Partial<WatchFolderIn>, what = 'the downloads folder') => {
       patchCache((list) => list.map((w) => (w.id === id ? { ...w, ...patch } : w)));
       trackStart();
       void watchChain(async () => {
         // Build the body from the cache at send time so earlier queued edits are included.
         const current = qc.getQueryData<WatchFolderOut[]>(qk.watchFolders)?.find((w) => w.id === id);
         if (!current) {
-          trackDone();
+          trackDone(what);
           return;
         }
         try {
           const saved = await api.put<WatchFolderOut>(`/watch-folders/${id}`, { ...toWatchIn(current), ...patch });
           patchCache((list) => list.map((w) => (w.id === id ? { ...saved, ...pickPatch(w, patch) } : w)));
-          trackDone();
+          trackDone(what);
           settle();
         } catch (e) {
           settle();
@@ -256,11 +258,11 @@ export function useWatchFolderActions() {
         try {
           const saved = await api.post<WatchFolderOut>('/watch-folders', body);
           patchCache((list) => [...list, saved]);
-          trackDone();
+          trackDone('the new downloads folder');
           settle();
           return saved;
         } catch (e) {
-          trackFail('the new watch folder', e, () => void create(body));
+          trackFail('the new downloads folder', e, () => void create(body));
           return null;
         }
       });
@@ -275,11 +277,11 @@ export function useWatchFolderActions() {
       void watchChain(async () => {
         try {
           await api.delete(`/watch-folders/${id}`);
-          trackDone();
+          trackDone('the folder was removed');
           settle();
         } catch (e) {
           settle();
-          trackFail('the watch folder removal', e, () => remove(id));
+          trackFail('removing the folder', e, () => remove(id));
         }
       });
     },
@@ -301,6 +303,7 @@ function pickPatch(w: WatchFolderOut, patch: Partial<WatchFolderIn>): Partial<Wa
 /* ================================================================== default format per kind */
 
 const formatsChain = makeChain();
+const KIND_NOUN: Record<EditKind, string> = { movie: 'films', series: 'TV', anime: 'anime' };
 
 /**
  * Point a kind's default format at `expression`. Updates the kind's current (user) default in
@@ -337,9 +340,9 @@ export function useSetDefaultFormat() {
           const body: FormatIn = { name, kind, expression, is_default: true };
           if (inPlace && current) await api.put<FormatOut>(`/formats/${current.id}`, body);
           else await api.post<FormatOut>('/formats', body);
-          trackDone();
+          trackDone(`names for ${presetLabel}`);
         } catch (e) {
-          trackFail(`the ${KIND_PLURAL[kind].toLowerCase()} naming`, e, () =>
+          trackFail(`the names for ${KIND_NOUN[kind]}`, e, () =>
             setDefault(kind, expression, presetLabel, overwriteCurrent),
           );
         } finally {

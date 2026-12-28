@@ -455,6 +455,14 @@ class ExecOutcome:
     ok: bool
 
 
+def _mark_job_executing(job: Job) -> None:
+    job.status = JobStatus.EXECUTING.value
+    job.progress = 0.0
+    job.error = None
+    job.finished_at = None
+    job.updated_at = utcnow()
+
+
 def _norm_key(path: str) -> str:
     return os.path.normcase(os.path.normpath(path)).casefold()
 
@@ -838,7 +846,11 @@ class MediaRefresher:
 # --------------------------------------------------------------------------- pipeline
 
 
-ExecEntry = tuple[int, list[int] | None, RenameMode | Literal["undo"] | None]  # "undo": the ids are operations
+# (job, ids, mode[, conflict policy of this run]); "undo": the ids are operations
+ExecEntry = (
+    tuple[int, list[int] | None, RenameMode | Literal["undo"] | None]
+    | tuple[int, list[int] | None, RenameMode | Literal["undo"] | None, ConflictPolicy | None]
+)
 ProgressFn = Callable[[float], Any]  # async: fraction (0..1) of the current step
 
 # Narrow columns of a sibling item (``Work.light``): enough for collisions, di/dc/pc and shared folders.
@@ -1914,10 +1926,14 @@ class Pipeline:
             raise conflict(f"job is {job.status}; wait for it to finish or cancel it")
         return job
 
-    async def execute_job(self, job_id: int, req: ExecuteRequest) -> JobOut:
+    async def execute_job(self, job_id: int, req: ExecuteRequest, *, queue: bool = False) -> JobOut:
+        """Run the job's approved items. ``queue``: when the job is already renaming files, run these
+        after them instead of refusing (answering several Home cards of one import in a row)."""
         def check() -> None:
             with self.db.session() as session:
-                job = self._check_idle_job(session, job_id)
+                job = get_job(session, job_id)
+                if not (queue and job.status == JobStatus.EXECUTING.value):
+                    job = self._check_idle_job(session, job_id)
                 if job.status == JobStatus.CANCELLED.value:
                     raise conflict("job is cancelled; rematch it first")
                 query = select(JobItem.id).where(
@@ -1930,15 +1946,17 @@ class Pipeline:
                     raise conflict("nothing to execute: no matched or approved items")
 
         await asyncio.to_thread(check)
-        return await self._enqueue_execute(job_id, req.item_ids, req.mode)
+        return await self._enqueue_execute(job_id, req.item_ids, req.mode, policy=req.conflict_policy)
 
     async def _enqueue_execute(self, job_id: int, item_ids: list[int] | None, mode: RenameMode | None,
-                               statuses: set[ItemStatus] | None = None) -> JobOut:  # fmt: skip
+                               statuses: set[ItemStatus] | None = None,
+                               policy: ConflictPolicy | None = None) -> JobOut:  # fmt: skip
         wanted = statuses or set(RUNNABLE_ITEM_STATUSES)
 
-        def mark() -> tuple[list[int], JobOut, str]:
+        def mark() -> tuple[list[int], JobOut, str, bool]:
             with self.db.session() as session:
                 job = get_job(session, job_id)
+                running = job.status == JobStatus.EXECUTING.value
                 query = select(JobItem.id).where(
                     JobItem.job_id == job_id, JobItem.status.in_([s.value for s in wanted])
                 ).order_by(JobItem.id)
@@ -1949,21 +1967,19 @@ class Pipeline:
                     ids.sort()
                 else:
                     ids = list(session.scalars(query))
-                job.status = JobStatus.EXECUTING.value
-                job.progress = 0.0
-                job.error = None
-                job.finished_at = None
-                job.updated_at = utcnow()
+                if not running:
+                    _mark_job_executing(job)
                 session.flush()
-                return ids, load_job_out(session, job_id), job.source
+                return ids, load_job_out(session, job_id), job.source, running
 
-        ids, out, source = await asyncio.to_thread(mark)
-        self._cancel.discard(job_id)
+        ids, out, source, running = await asyncio.to_thread(mark)
+        if not running:  # queued behind a run that was asked to stop: that request stands
+            self._cancel.discard(job_id)
         self._busy.add(job_id)
         self._publish_job(out)
         queue = self._exec_auto if source in AUTO_SOURCES else self._exec_queue
         assert queue is not None and self._exec_wake is not None
-        queue.put_nowait((job_id, ids, mode))
+        queue.put_nowait((job_id, ids, mode, policy))
         self._exec_wake.set()
         return out
 
@@ -1985,13 +2001,14 @@ class Pipeline:
             await self._exec_wake.wait()
 
     async def _run_exec_entry(self, entry: ExecEntry) -> None:
-        job_id, ids, mode = entry
+        job_id, ids, mode = entry[:3]
+        policy = entry[3] if len(entry) > 3 else None
         self._busy.add(job_id)
         try:
             if mode == "undo":
                 await self._run_undo(job_id, ids or [])
             else:
-                await self._run_execute(job_id, ids or [], mode)
+                await self._run_execute(job_id, ids or [], mode, policy)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -2012,17 +2029,24 @@ class Pipeline:
                 return
             await self._run_exec_entry(entry)
 
-    async def _run_execute(self, job_id: int, item_ids: list[int], mode_override: RenameMode | None) -> None:
+    async def _run_execute(self, job_id: int, item_ids: list[int], mode_override: RenameMode | None,
+                           policy: ConflictPolicy | None = None) -> None:  # fmt: skip
         def load() -> JobInfo | None:
             with self.db.session() as session:
                 job = session.get(Job, job_id)
-                return JobInfo.of(job) if job is not None else None
+                if job is None or job.status == JobStatus.CANCELLED.value:  # cancelled before this run's turn
+                    return None
+                if job.status != JobStatus.EXECUTING.value:  # the run before this one settled the job
+                    _mark_job_executing(job)
+                return JobInfo.of(job)
 
         job = await asyncio.to_thread(load)
         if job is None:
             return
         mode = mode_override or job.mode
         settings = self.store.get_app()
+        if policy is not None:
+            settings = settings.model_copy(update={"conflict_policy": policy})
         folders = await asyncio.to_thread(self._job_folder_policy, job, mode, settings)
         touched: list[str] = []
         done = failed = 0
@@ -2320,7 +2344,10 @@ class Pipeline:
             if item is None:
                 return ExecOutcome(None, None, [], False)
             ok = False
-            stale = (*_DRY_RUN_STALE, _SOURCE_MISSING) if dry_run else ("dry_run", _SOURCE_MISSING)
+            # A real run settles an earlier undo too: if it stops at a question, Home must show it.
+            stale = (*_DRY_RUN_STALE, _SOURCE_MISSING) if dry_run else ("dry_run", _SOURCE_MISSING, "undone")
+            if result.ok and not dry_run:  # moved next to, or over, the file that was in the way
+                stale = (*stale, "destination_exists")
             item.warnings = [w for w in (item.warnings or []) if not w.startswith(stale)]
             if item.error and item.error.startswith(_DRY_RUN_ERROR):
                 item.error = None
@@ -2480,15 +2507,23 @@ class Pipeline:
 
     # ------------------------------------------------------------------ item actions
 
-    def _item_context(self, item_id: int, siblings: bool = True) -> tuple[JobInfo, Work, list[Work]]:
+    def _item_context(self, item_id: int, siblings: bool = True, *, while_running: bool = False
+                      ) -> tuple[JobInfo, Work, list[Work], bool]:  # fmt: skip
         """The item (with its candidates) and, with ``siblings``, the rest of its job as light works
-        (narrow columns, nothing decoded): one row read in full, however big the job."""
+        (narrow columns, nothing decoded): one row read in full, however big the job. The last value is
+        whether the job is moving files right now, which only ``while_running`` allows, and only for an
+        item that run does not hold (one still waiting for an answer)."""
         with self.db.session() as session:
             item = get_item(session, item_id)
-            job = self._check_idle_job(session, item.job_id)
+            job = get_job(session, item.job_id)
+            running = while_running and job.status == JobStatus.EXECUTING.value
+            if not running:
+                self._check_idle_job(session, item.job_id)
+            elif item.status in {s.value for s in RUNNABLE_ITEM_STATUSES}:
+                raise conflict("this file is already waiting to be moved")
             target = Work.from_item(item, session.get(JobItemCandidates, item_id))
             context = _merge_context(self._light_works(session, job.id), [target]) if siblings else [target]
-            return JobInfo.of(job), target, context
+            return JobInfo.of(job), target, context, running
 
     def _save_one(self, job_id: int, work: Work) -> tuple[JobItemOut, JobOut]:
         with self.db.session() as session:
@@ -2546,11 +2581,14 @@ class Pipeline:
             freed.append(w)
         return freed
 
-    async def update_item(self, item_id: int, update: ItemUpdate) -> JobItemOut:
+    async def update_item(self, item_id: int, update: ItemUpdate, *, while_running: bool = False) -> JobItemOut:
+        """``while_running``: also while the job moves other files (Home answers one card after another).
+        Only this item is written then: a sibling may be in the middle of its move."""
         # Only a new match or a new path needs the rest of the job (collisions, di/dc): a plain
         # approve / skip / review (Home's buttons) reads just the item.
         renders = update.selected_candidate_id is not None or update.reset_path or update.proposed_path is not None
-        job, work, works = await asyncio.to_thread(self._item_context, item_id, renders)
+        job, work, works, running = await asyncio.to_thread(
+            functools.partial(self._item_context, item_id, renders, while_running=while_running))  # fmt: skip
         settings = self.store.get_app()
         if work.status in {ItemStatus.EXECUTING, ItemStatus.DONE}:
             raise conflict(f"item is {work.status.value}")
@@ -2598,7 +2636,8 @@ class Pipeline:
                 if work.best is None and not work.path_overridden:
                     raise conflict("item has no match; pick a candidate first")
             work.status = target
-        await self._save_freed(job.id, freed)
+        if not running:
+            await self._save_freed(job.id, freed)
         out, job_out = await asyncio.to_thread(self._save_one, job.id, work)
         self._publish_items([out])
         self._publish_job(job_out)
@@ -2641,8 +2680,9 @@ class Pipeline:
             raise ApiError(403, "destination is outside the allowed roots")
         return path
 
-    async def rematch_item(self, item_id: int, hint: MatchHint) -> JobItemOut:
-        job, work, works = await asyncio.to_thread(self._item_context, item_id)
+    async def rematch_item(self, item_id: int, hint: MatchHint, *, while_running: bool = False) -> JobItemOut:
+        job, work, works, running = await asyncio.to_thread(
+            functools.partial(self._item_context, item_id, while_running=while_running))  # fmt: skip
         if work.status in {ItemStatus.EXECUTING, ItemStatus.DONE}:
             raise conflict(f"item is {work.status.value}")
         settings = self.store.get_app()
@@ -2680,7 +2720,8 @@ class Pipeline:
         await self._probe_all([work], settings)
         freed = await self._rerender(job, work, works, settings, previous_path)
         self._decide(work, settings)
-        await self._save_freed(job.id, freed)
+        if not running:
+            await self._save_freed(job.id, freed)
         out, job_out = await asyncio.to_thread(self._save_one, job.id, work)
         self._publish_items([out])
         self._publish_job(job_out)
@@ -2808,9 +2849,38 @@ class Pipeline:
         finally:
             self._undoing.discard(op_id)
 
-    async def undo_job(self, job_id: int) -> JobOut:
-        """Queue the undo of everything the job renamed. It runs on the execute worker, so it never
-        works on files at the same time as a rename."""
+    async def undo_operations(self, op_ids: list[int]) -> int:
+        """Queue the undo of a chosen set of operations (a season in History), job by job on the execute
+        worker. Returns how many files that is; the ones already undone are left out."""
+        def load() -> tuple[dict[int, set[int]], list[int]]:
+            with self.db.session() as session:
+                rows = session.execute(
+                    select(Operation.id, Operation.job_id).where(
+                        Operation.id.in_(op_ids), Operation.mode != RenameMode.TEST.value,
+                        Operation.status.in_(UNDOABLE), Operation.result.is_not(None))
+                    .order_by(Operation.id.desc())
+                ).all()  # fmt: skip
+                jobs: dict[int, set[int]] = defaultdict(set)
+                for op_id, job_id in rows:
+                    if job_id is not None:
+                        self._check_idle_job(session, job_id)
+                        jobs[job_id].add(op_id)
+                return jobs, [op_id for op_id, job_id in rows if job_id is None]
+
+        jobs, loose = await asyncio.to_thread(load)
+        if not jobs and not loose:
+            raise conflict("nothing to undo: these files were already put back")
+        if any(job_id in self._busy for job_id in jobs):
+            raise conflict("job is busy; wait for it to finish")
+        for job_id in sorted(jobs, reverse=True):
+            await self.undo_job(job_id, only=jobs[job_id])
+        for op_id in loose:  # their job was deleted: nothing to queue them on
+            await self.undo_operation(op_id)
+        return sum(len(ids) for ids in jobs.values()) + len(loose)
+
+    async def undo_job(self, job_id: int, *, only: set[int] | None = None) -> JobOut:
+        """Queue the undo of everything the job renamed (``only``: just these operations). It runs on the
+        execute worker, so it never works on files at the same time as a rename."""
         def mark() -> tuple[list[int], JobOut]:
             with self.db.session() as session:
                 job = self._check_idle_job(session, job_id)
@@ -2820,6 +2890,8 @@ class Pipeline:
                                                Operation.status.in_(UNDOABLE), Operation.result.is_not(None))
                     .order_by(Operation.id.desc())
                 ))  # fmt: skip
+                if only is not None:
+                    ids = [op_id for op_id in ids if op_id in only]
                 if not ids:
                     raise conflict("nothing to undo: this job has no renamed files")
                 job.status = JobStatus.UNDOING.value

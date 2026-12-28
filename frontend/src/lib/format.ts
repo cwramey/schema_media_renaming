@@ -4,7 +4,8 @@ import type { ParsedMedia } from '@/api/types';
 export function formatBytes(bytes: number | null | undefined, digits = 1): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return '–';
   if (bytes < 1024) return `${bytes} B`;
-  const units = ['KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+  // Counted in 1024s but written like Windows and NAS file managers do ("5.7 GB").
+  const units = ['KB', 'MB', 'GB', 'TB', 'PB'];
   let v = bytes / 1024;
   let u = 0;
   while (v >= 1024 && u < units.length - 1) {
@@ -59,6 +60,27 @@ export function formatTime(iso: string | null | undefined): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '–';
   return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+/** "the file is gone" → "The file is gone." File names at the start keep their small letters. */
+export function sentence(text: string): string {
+  const t = text.trim().replace(/^[a-z]+(?=\s)/, (word) => word[0].toUpperCase() + word.slice(1));
+  return !t || /[.!?…]$/.test(t) ? t : `${t}.`;
+}
+
+/** "A", "A and B", "A, B and C" */
+export function listWords(words: readonly string[]): string {
+  return words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+/** A wait in words; seconds round up, so it never says 0 early: "48 seconds", "1 min 20 sec", "1 hour 5 min". */
+export function durationWords(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  if (total < 60) return `${total} second${total === 1 ? '' : 's'}`;
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return total % 60 ? `${minutes} min ${total % 60} sec` : `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} hour${hours === 1 ? '' : 's'}${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
 }
 
 /** Wall-clock time without seconds, e.g. "3:08 PM" (locale-dependent). */

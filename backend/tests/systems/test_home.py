@@ -631,6 +631,7 @@ def test_library_cards_carry_episode_numbers(env):
     assert (episode["show"], episode["season"], episode["episode"]) == ("Show (2010)", 1, 1)
     movie = cards["Alpha (2001)"]
     assert (movie["show"], movie["season"], movie["episode"]) == (None, None, None)
+    assert (movie["mode"], movie["replaced"]) == ("copy", False)  # what Undo will do is worded from these
 
 
 def test_history_filters_and_pagination(env):

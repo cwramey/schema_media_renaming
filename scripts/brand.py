@@ -451,8 +451,8 @@ def write_manifest(path: Path) -> None:
         "start_url": "/",
         "scope": "/",
         "display": "standalone",
-        "theme_color": "#15181D",
-        "background_color": "#15181D",
+        "theme_color": "#0E1215",
+        "background_color": "#13171B",
         "icons": [
             {"src": "/brand/mark-192.png", "sizes": "192x192", "type": "image/png"},
             {"src": "/brand/mark-512.png", "sizes": "512x512", "type": "image/png"},

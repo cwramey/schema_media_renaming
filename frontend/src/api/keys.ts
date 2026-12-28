@@ -38,6 +38,8 @@ export const qk = {
   health: ['health'] as const,
   authStatus: ['auth', 'status'] as const,
   home: ['home'] as const,
+  /** The two copies of a "which one do you want?" card (reads both files, so not part of `home`). */
+  compare: (itemId: number) => ['compare', itemId] as const,
   history: {
     all: ['history'] as const,
     list: (h: HistoryQuery) => ['history', { filter: h.filter, q: h.q || null, kind: h.kind ?? null }] as const,

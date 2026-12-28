@@ -306,7 +306,8 @@ All routes live under `/api`. Bodies are the `api_models.py` types. Errors use t
 | POST | `/auth/login` · `/auth/logout` | `Credentials` / – → `AuthStatus` | |
 | GET | `/dashboard` | → `DashboardOut` | |
 | GET | `/home` | → `HomeOut` | the Home flow board (§5.2); polled every few seconds, reused for up to 1 s while nothing changed |
-| POST | `/home/actions` | `HomeActionIn` → `{"ok":true}` | a card's button: `key` + `skip` \| `approve` \| `retry` \| `dismiss` (§5.2); 404 unknown card, 409 wrong state |
+| POST | `/home/actions` | `HomeActionIn` → `HomeActionOut` | a card's button: `key` + `skip` \| `approve` \| `retry` \| `pick` (+ `candidate_id`) \| `replace` \| `keep_both` \| `dismiss` (§5.2); 404 unknown card, 409 wrong state |
+| GET | `/home/compare/{item_id}` | → `HomeCompareOut` | the copy in the library and the new file (path, size, resolution, HDR) |
 | POST | `/home/refresh` | → `HomeRefreshOut` (`cleared`, `started`) | dismisses cards whose source file is gone from disk; starts finished files waiting in watch folders now |
 | POST | `/home/dismiss-all` | → `HomeClearedOut` (`cleared`) | dismisses every Needs-review card (files are left alone) |
 | GET | `/history` | `?filter&q&kind&before&limit` → `HistoryPage` | newest-first file timeline (§5.2); `limit` 1–200, default 50 |
@@ -329,6 +330,7 @@ All routes live under `/api`. Bodies are the `api_models.py` types. Errors use t
 | POST | `/formats/validate` | `FormatValidateRequest` → `FormatValidateResponse` | live, debounced by the UI |
 | GET | `/operations` | `?job_id` → `OperationOut[]` | |
 | POST | `/operations/{id}/undo` | → `OperationOut` | |
+| POST | `/operations/undo` | `{operation_ids}` (≤ 500) → `UndoManyOut` (`queued`) | puts a chosen set of files back in the background, job by job |
 | GET / POST | `/watch-folders` | → `WatchFolderOut[]` / `WatchFolderIn` → `WatchFolderOut` | path must be inside `allowed_roots` |
 | PUT / DELETE | `/watch-folders/{id}` | | |
 | POST | `/watch-folders/{id}/scan` | → `JobOut` | process existing files now |
@@ -379,13 +381,15 @@ Batches never push one message per file: a 50 000-file match sends about 200 `jo
 - `needs_you_count`.
 - `incoming`: files settling or still downloading in watch folders, with a title guess.
 - `renaming`: up to 20 items of running jobs, executing first.
-- `library`: totals and the 6 latest moves.
+- `library`: totals and the 12 latest moves, each with its `mode` and `replaced`, so the page can say what Undo will do.
 - `status`: watch folders, providers and media servers.
 
 **Needs-review cards** come in three kinds, each with a `key`:
 - `item:<id>`: an item in `review` or `error`, unless it was dismissed, undone, or replaced by a newer item for the same file.
 - `event:<id>`: an error event that no item card covers.
 - `group:<job_id>`: five or more files of one job that vanished from their source before the rename, folded into one card.
+
+Item cards also carry what the page needs to ask a full question: `media` (film or show), the best three `options`, `can_add` (it has a match and a name) and `can_replace` (the destination is taken).
 
 When a newer copy of a file was moved or skipped, its old card shows as *solved*: it stays visible but isn't counted, and it clears after `clear_solved_after_hours`. Stale error events clear after the same time.
 
@@ -396,9 +400,11 @@ When a newer copy of a file was moved or skipped, its old card shows as *solved*
 | `dismiss` | any card | hides the card; for a group, every vanished-file card of that job |
 | `skip` | item in `review`, `error`, `matched` or `approved` | sets the item to `skipped` |
 | `approve` | item in `review`, `matched` or `approved` | approves the item and executes it |
-| `retry` | item in `error` or `review` | matches the file again if it has no usable match (or the match itself failed), then executes it when the result is runnable; otherwise approves and executes it |
+| `pick` | item in `review`, `error`, `matched` or `approved` | selects the match `candidate_id`, then executes the item if it is runnable |
+| `replace`, `keep_both` | the same, with a destination | approves the item and executes it with conflict policy `overwrite` or `index`, for this file only |
+| `retry` | item in `error`, `review` or `skipped` | matches the file again if it has no usable match (or the match itself failed), then executes it when the result is runnable; otherwise approves and executes it |
 
-Group and event cards only accept `dismiss`.
+Group and event cards only accept `dismiss`. While the job is still matching, every action except `dismiss` answers 409. `still_asking: true` in the answer means the action led to another question, e.g. the picked film is already in the library.
 
 **`GET /history`** merges two sources, newest first:
 - the operation journal: moved, undone, failed and undo-failed moves; dry runs are left out;
@@ -412,6 +418,7 @@ A failed move whose item is still in `error` shows once, as the item.
 | `moved` | completed moves (including undo-failed) |
 | `skipped` | skipped items |
 | `problems` | failed moves and items in `error` |
+| `undone` | undone moves |
 
 - `q` matches the source or destination path, or the item's parsed title (case-insensitive).
 - `kind` (`movie` \| `series` \| `anime`) matches the item's card kind.
@@ -638,19 +645,19 @@ When two items in one batch render to the same destination, append ` - {vf}` plu
 * **Accessibility:** WCAG AA contrast, full keyboard support (`j/k` row navigation, `a` approve, `s` skip, `/` search, `Enter` open inspector, `⌘/Ctrl+Enter` execute), visible focus rings in `brand-sky`, and `prefers-reduced-motion` respected.
 
 ### 9.2 App shell and routes
-Left sidebar (collapsible; bottom tab bar on phones) holding the logo mark and wordmark, the live queue badge and a WebSocket connection dot.
+A side menu with the logo, **Add files**, Home (with the number of open questions), History, Settings (its topics unfold below it) and a small "Everything is working" box about the watch folders, the title source and the media servers. Below the `nav` breakpoint it becomes a header above the page.
+
+Wording is part of the design: every screen says in plain words what happened, what will happen next and what a button does. Terms such as "provider", "watch folder" or "conflict policy" stay in the API and the docs.
 
 | Route | Page |
 |---|---|
 | `/setup`, `/login` | full-bleed brand lockup (`logo_text`), first-run admin creation / sign-in |
-| `/` | **Dashboard**: queue stat cards, active jobs with progress, live activity feed, recent file movements (with undo), error log, watcher and provider health |
-| `/import` | new job: server file browser (`/fs/list`), paste paths, kind/mode/format/destination options |
-| `/jobs`, `/jobs/:id` | queue list → **Match workspace** (§9.3) |
-| `/formats` | **Format builder** (§9.4) |
-| `/watch` | watch folders CRUD + status + "scan now" |
-| `/history` | operation journal with filters and undo |
-| `/activity` | event log (level/category filters, live tail) |
-| `/settings` | tabs: General · Providers (keys, drag-ordered priority per kind, test) · Media servers · Automation (API key, copy-paste SAB/qBit snippets, path mappings, category map) · About |
+| `/` | **Home**: one question card per file that needs an answer, what is on its way, and the files just added (with undo) |
+| any page + `?import=1` | **Add files** panel: server file browser (`/fs/list`), paste paths, kind/mode/format/destination options |
+| `/jobs/:id` | **Match workspace** (§9.3) |
+| `/history` | what Schema did, by day, a season folded into one line. A line opens to the old and new path, the reasons and Undo. Filters, search |
+| `/settings` | six topics (`#folders`, `#names`, `#asking`, `#moving`, `#connections`, `#account`; `#topic/setting` jumps to one setting), a search over all settings, and a panel describing what will happen to the next download. Rarely needed settings sit under **More options** |
+| `/settings/formula` | **Naming editor** (§9.4) |
 
 **Splash:** on cold load, while `/auth/status` resolves, show the centered mark on `ink-950` with a soft gradient glow (fade in/out, ≥ 400 ms, skipped under reduced motion).
 
@@ -665,7 +672,7 @@ Left sidebar (collapsible; bottom tab bar on phones) holding the logo mark and w
   * sidecars that will travel.
 * **Top bar:** job summary, mode selector (move/copy/hardlink/symlink/keeplink/test), conflict-policy hint, and an **Execute** button showing a count ("Rename 18 files"). Changes stream in over WebSocket; optimistic updates on PATCH.
 
-### 9.4 Format builder
+### 9.4 Naming editor
 * A monospace expression editor with syntax highlighting (blocks, strings, bindings, methods) and squiggles from `issues`.
 * A binding palette grouped as in §8.5: click to insert, hover to see description and example.
 * Method chips, preset gallery, and a kind switcher.

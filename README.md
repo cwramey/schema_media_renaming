@@ -32,21 +32,25 @@ The media renaming app of the **NEXUS** suite
 
 All screenshots are from the built-in demo mode, which uses a fictional library.
 
-**Home** - the pipeline at a glance: downloads waiting, files that need a decision, and what was just organized.
+**Home** - the few files that need an answer from you, as plain questions, then what is on its way and what was just added.
 
-![Home page with the Incoming, Needs review and Renaming pipeline and the recently organized files](docs/images/home.png)
+![Home page with the questions Schema has, the files on their way and the ones just added to the library](docs/images/home.png)
 
 **Match workspace** - every file in a job with its parsed details, proposed path and confidence. The inspector on the right shows the destination, the candidates and a search for a different match.
 
 ![Match workspace listing 25 demo files with parsed tags, proposed paths, confidence scores and the item inspector](docs/images/workspace.png)
 
-**History** - every move with its original and new path, and one-click undo. A job's menu undoes everything it renamed at once.
+**History** - everything Schema did, day by day. Open a line to see the old and the new name, why it was matched that way, and Undo.
 
-![History page listing moved files with source and destination paths and Undo buttons](docs/images/history.png)
+![History page listing what was added per day, with one line opened to show the old and new path and Undo](docs/images/history.png)
 
-**Format builder** - FileBot-compatible naming formats with live validation, bindings and a preview against sample files.
+**Settings** - six topics in plain words, with a panel that tells what will happen to the next download.
 
-![Format builder with a series format, the method and binding palettes and a live preview](docs/images/format-builder.png)
+![Settings page with the downloads and library folders and the panel describing the next download](docs/images/settings.png)
+
+**Naming editor** - FileBot-compatible naming formats with live validation, bindings and a preview against sample files.
+
+![Naming editor with a series format, the method and binding palettes and a live preview](docs/images/format-builder.png)
 
 ## Features
 
@@ -117,7 +121,7 @@ absolute numbering, remakes, multi-version movies and CRC checks.
 | qBittorrent | *Run external program on torrent finished* → `curl -H @/config/schema-api-key` form POST, see [deploy/hooks/qbittorrent/README.md](deploy/hooks/qbittorrent/README.md) |
 | Anything else | `POST /api/webhooks/generic` (or `deploy/hooks/generic/schema-notify.sh`), or a watch folder |
 
-Webhooks need the secret key from **Settings → Download clients**, sent as the `X-Api-Key` header.
+Webhooks need the secret key from **Settings → Connections → Your download app**, sent as the `X-Api-Key` header.
 Keep it off command lines, where `ps` and the client's logs show it: the hooks read it from a key
 file (`X-Api-Key: …`, one line) or an environment variable. Path mappings translate the client's
 paths to Schema's, and categories (`tv`, `sonarr`, `movies`, `radarr`, `anime` …) set the media kind.
@@ -139,7 +143,7 @@ First run: create the admin account, then set **allowed roots** (every folder Sc
 Settings live in the UI; environment variables (`SCHEMA_*`, provider keys, `PUID`/`PGID`, `UMASK`,
 `TZ`) are listed in [docs/DEPLOYMENT.md §5](docs/DEPLOYMENT.md#5-environment-reference).
 
-Download-folder handling (**Settings → Moving files**):
+Download-folder handling (**Settings → Moving and cleanup**):
 
 | Setting | Default | In the UI | What it does |
 |---|---|---|---|
@@ -179,7 +183,7 @@ logo/      source brand assets (processed by scripts/brand.py)
 
 - **Clients that re-download** - rdt-client and similar clients must remove the torrent when it finishes, or they may fetch the files again after Schema moves them (see [Download clients](#download-clients)).
 - **Download-folder cleanup scope** - only move jobs started by a watch folder or webhook are cleaned up; a folder is kept while it still holds a temp file or a video Schema hasn't moved.
-- **Replaced files take space** - leftovers are deleted after 24 h, but files replaced by the overwrite / upgrade policies stay in trash until you delete them or turn on **Delete replaced files** (Settings → Moving files).
+- **Replaced files take space** - leftovers are deleted after 24 h, but files replaced by the overwrite / upgrade policies stay in trash until you delete them or turn on **Delete replaced files** (Settings → Moving and cleanup).
 - **Hardlinks** - fail across filesystems (including between Unraid `/mnt/user` shares) with a clear error instead of copying.
 - **Reverse proxy** - Schema must be served at the root of a host name; sub-paths such as `/schema/` are not supported.
 - **Not in v1** - music and photo renaming, subtitle downloading, artwork / NFO writing, multi-user roles and transcoding.

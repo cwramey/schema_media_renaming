@@ -22,7 +22,7 @@ from schema_app.models import Job, JobItem, Operation
 from schema_app.services.home import ITEM_COLUMNS, ItemFacts, friendly_error, item_facts, newest_rows
 from schema_app.services.jobs import ACTIVE_JOB_STATUSES, ApiError, search_clause
 
-HistoryFilter = Literal["all", "moved", "skipped", "problems"]
+HistoryFilter = Literal["all", "moved", "skipped", "problems", "undone"]
 HISTORY_MAX = 200
 RANK_OP, RANK_ITEM = 0, 1
 ACTIVE_JOBS = tuple(s.value for s in ACTIVE_JOB_STATUSES)
@@ -70,7 +70,7 @@ def history_page(session: Session, *, filter: HistoryFilter = "all", q: str | No
     op_statuses: list[str] = []
     if filter in {"all", "moved"}:
         op_statuses += ["done", "undo_failed"]
-    if filter == "all":
+    if filter in {"all", "undone"}:
         op_statuses.append("undone")
     if filter in {"all", "problems"}:
         op_statuses.append("failed")
@@ -100,8 +100,11 @@ def history_page(session: Session, *, filter: HistoryFilter = "all", q: str | No
         if item_ids:
             facts = {f.id: f for f in item_facts(session, session.execute(
                 select(*ITEM_COLUMNS).where(JobItem.id.in_(item_ids))).all())}  # fmt: skip
+        started = _job_starts(session, {op.job_id for op, _ in ops})
         for op, ts in ops:
-            rows.append((ts, RANK_OP, op.id, _op_entry(op, ts, facts.get(op.item_id or -1), active)))
+            entry = _op_entry(op, ts, facts.get(op.item_id or -1), active)
+            entry.started_at = started.get(op.job_id)
+            rows.append((ts, RANK_OP, op.id, entry))
 
     # ---- items (skipped / error)
     item_statuses: list[str] = []
@@ -117,8 +120,12 @@ def history_page(session: Session, *, filter: HistoryFilter = "all", q: str | No
         if kind:
             clauses.append(_kind_expr() == kind)
         items = newest_rows(session, ITEM_COLUMNS, clauses, item_statuses, limit + 1)
-        for fact in item_facts(session, items):
-            rows.append((fact.updated_at, RANK_ITEM, fact.id, _item_entry(fact, active)))
+        item_rows = item_facts(session, items)
+        started = _job_starts(session, {fact.job_id for fact in item_rows})
+        for fact in item_rows:
+            entry = _item_entry(fact, active)
+            entry.started_at = started.get(fact.job_id)
+            rows.append((fact.updated_at, RANK_ITEM, fact.id, entry))
 
     if not op_statuses and not item_statuses:  # pragma: no cover - the Literal covers every filter
         return HistoryPage(entries=[], next_before=None)
@@ -127,6 +134,19 @@ def history_page(session: Session, *, filter: HistoryFilter = "all", q: str | No
     more = len(rows) > limit
     next_before = _cursor(page[-1][0], page[-1][1], page[-1][2]) if more and page else None
     return HistoryPage(entries=[entry for *_, entry in page], next_before=next_before)
+
+
+def _job_starts(session: Session, job_ids: set[int | None]) -> dict[int | None, datetime]:
+    ids = [i for i in job_ids if i is not None]
+    return dict(session.execute(select(Job.id, Job.created_at).where(Job.id.in_(ids))).all()) if ids else {}
+
+
+def _match_facts(fact: ItemFacts | None) -> dict[str, Any]:
+    if fact is None:
+        return {}
+    show, season, episode = fact.episode_of
+    return {"show": show, "season": season, "episode": episode,
+            "confidence": fact.confidence if fact.candidate_title else None}  # fmt: skip
 
 
 def _op_entry(op: Operation, ts: datetime, fact: ItemFacts | None, active: set[int]) -> HistoryEntry:
@@ -147,6 +167,10 @@ def _op_entry(op: Operation, ts: datetime, fact: ItemFacts | None, active: set[i
         source=op.source, destination=op.destination or None, detail=detail, bytes=op.bytes or 0,
         mode=op.mode, operation_id=op.id, item_id=op.item_id, job_id=op.job_id, can_undo=can_undo,
         can_fix=kind_type == "problem" and op.item_id is not None and op.job_id is not None,
+        # put back, and nothing happened to the file since
+        can_add=kind_type == "undone" and fact is not None and op.job_id not in active
+        and fact.status == ItemStatus.REVIEW.value and "undone" in fact.warnings,
+        moved_at=op.created_at, replaced=bool(op.replaced), **_match_facts(fact),
     )  # fmt: skip
 
 
@@ -166,6 +190,7 @@ def _item_entry(fact: ItemFacts, active: set[int]) -> HistoryEntry:
         source=fact.source_path, destination=fact.proposed_path, detail=detail, bytes=0, mode=None,
         operation_id=None, item_id=fact.id, job_id=fact.job_id, can_undo=False,
         can_fix=entry_type == "problem" and fact.job_id not in active,
+        can_add=entry_type == "skipped" and fact.job_id not in active, **_match_facts(fact),
     )  # fmt: skip
 
 

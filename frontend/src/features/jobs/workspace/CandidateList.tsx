@@ -1,42 +1,12 @@
 import { useState } from 'react';
-import { Check, Film, Tv } from 'lucide-react';
+import { Check } from 'lucide-react';
 import type { Candidate } from '@/api/types';
 import { cn } from '@/lib/cn';
 import { pad2 } from '@/lib/format';
 import { providerLabel } from '@/lib/labels';
 import { Badge, ConfidenceMeter } from '@/components/ui';
+import { Poster } from '@/components/ui/Poster';
 import { posterOf } from './model';
-
-/** Poster thumbnail size in CSS px (`w-9` x `h-[54px]`). */
-const POSTER_W = 36;
-const POSTER_H = 54;
-
-function Poster({ c }: { c: Candidate }) {
-  // Remember which URL failed, so a row reused for another candidate tries its poster again.
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const url = posterOf(c);
-  if (url && url !== failedUrl) {
-    return (
-      <img
-        src={url}
-        alt=""
-        width={POSTER_W}
-        height={POSTER_H}
-        loading="lazy"
-        decoding="async"
-        referrerPolicy="no-referrer"
-        onError={() => setFailedUrl(url)}
-        className="h-[54px] w-9 shrink-0 rounded object-cover ring-1 ring-ink-800"
-      />
-    );
-  }
-  const Icon = c.kind === 'movie' ? Film : Tv;
-  return (
-    <span className="flex h-[54px] w-9 shrink-0 items-center justify-center rounded bg-gradient-to-br from-ink-800 to-ink-850 text-muted ring-1 ring-ink-800">
-      <Icon className="h-4 w-4" aria-hidden />
-    </span>
-  );
-}
 
 function episodeLine(c: Candidate): string | null {
   if (c.episodes.length === 0) return null;
@@ -81,7 +51,7 @@ export function CandidateList({
                 selected ? 'border-brand-sky/60 bg-brand-sky/[0.07]' : 'border-ink-800 hover:border-ink-700 hover:bg-ink-850/60',
               )}
             >
-              <Poster c={c} />
+              <Poster url={posterOf(c)} kind={c.kind} width={36} className="ring-1 ring-ink-800" />
               <div className="min-w-0 flex-1">
                 <button
                   type="button"

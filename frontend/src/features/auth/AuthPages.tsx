@@ -5,13 +5,14 @@ import { useAuthStatus, useLogin, useSetup } from '@/api/hooks';
 import { errorMessage, isApiError } from '@/api/client';
 import { Button, Field, IconButton, Input } from '@/components/ui';
 import { Wordmark } from '@/components/brand/Mark';
+import { useDocumentTitle } from '@/lib/hooks';
 import { safeNext } from './safeNext';
 
 /** Full-bleed brand layout for /setup and /login (SPEC §9.2). The brand panel stays dark in both themes. */
 export function BrandLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-ink-950 md:flex-row">
-      <div className="relative flex items-center justify-center overflow-hidden bg-[#0F1216] px-6 py-10 md:w-1/2 md:py-0">
+    <div className="dense flex min-h-[100dvh] flex-col bg-ink-950 md:flex-row">
+      <div className="relative flex items-center justify-center overflow-hidden bg-[#0E1215] px-6 py-10 md:w-1/2 md:py-0">
         <div
           className="pointer-events-none absolute left-1/2 top-1/2 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-brand-gradient opacity-[0.16] blur-3xl animate-glow"
           aria-hidden
@@ -74,6 +75,7 @@ export function PasswordInput(props: {
 }
 
 export function SetupPage() {
+  useDocumentTitle('Welcome');
   const { data } = useAuthStatus();
   const setup = useSetup();
   const navigate = useNavigate();
@@ -162,6 +164,7 @@ export function SetupPage() {
 }
 
 export function LoginPage() {
+  useDocumentTitle('Sign in');
   const { data } = useAuthStatus();
   const login = useLogin();
   const navigate = useNavigate();

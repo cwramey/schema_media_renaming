@@ -1,154 +1,154 @@
-/** Plain-English labels for Home's footer status strip and column captions (pure, unit tested). */
-import type { HomeOut, LibraryCard, MediaKind, NeedsYouCard, HomeAction } from '@/api/types';
-import type { Tone } from '@/lib/labels';
+/** What Home and the menu say about the server's state, in plain words (pure, unit tested). */
+import type { HomeOut, LibraryCard } from '@/api/types';
 import { formatBytes, formatNumber } from '@/lib/format';
+import { providerLabel } from '@/lib/labels';
+import type { SettingsTopic } from '@/lib/routes';
+import { LIBRARY_NAME, countFiles, fullTitle, seasonName } from '@/lib/words';
 
-export interface StatusChip {
+/* ------------------------------------------------------------------ is it working? */
+
+export interface ServiceLine {
   key: string;
-  tone: Tone;
-  label: string;
+  /** `off`: turned off on purpose. `problem`: files are not handled until someone looks at it. */
+  state: 'ok' | 'off' | 'problem';
+  text: string;
+  /** The settings that fix it. */
+  topic: SettingsTopic;
 }
 
-const PROVIDER_SHORT: Record<string, string> = {
-  tmdb: 'TMDb',
-  tvdb: 'TheTVDB',
-  anidb: 'AniDB',
-  trakt: 'Trakt',
-  tvmaze: 'TVmaze',
-};
-
-/** Always shown; the others only appear when they are set up and failing (never "needs key" noise). */
 const PRIMARY_PROVIDER = 'tmdb';
+const DEMO_PROVIDER = 'fixtures';
 
-export function statusChips(status: HomeOut['status']): StatusChip[] {
-  const chips: StatusChip[] = [];
+export function serviceLines(status: HomeOut['status']): ServiceLine[] {
+  return [...watchLines(status.watch), ...titleLines(status.providers), ...serverLines(status.media_servers)];
+}
 
-  if (status.watch.length === 0) chips.push({ key: 'watch', tone: 'neutral', label: 'No watch folder' });
-  for (const w of status.watch) {
+/** The one-glance answer above the lines. Switched off on purpose is neither a problem nor "working". */
+export function serviceTitle(lines: readonly ServiceLine[]): string {
+  if (lines.some((l) => l.state === 'problem')) return 'Something needs a look';
+  const watching = lines.filter((l) => l.topic === 'folders');
+  return watching.length > 0 && watching.every((l) => l.state === 'off') ? 'Schema is paused' : 'Everything is working';
+}
+
+function watchLines(watch: HomeOut['status']['watch']): ServiceLine[] {
+  const line = (key: string, state: ServiceLine['state'], text: string): ServiceLine => ({ key, state, text, topic: 'folders' });
+  if (watch.length === 0) return [line('watch', 'problem', 'No downloads folder chosen yet')];
+  const lines: ServiceLine[] = [];
+  const working = watch.filter((w) => w.enabled && w.status === 'watching');
+  if (working.length > 0) {
+    const all = working.length === watch.length;
+    const text = watch.length === 1 || (all && working.length === 1) ? 'Watching your downloads' : `Watching ${working.length} folders`;
+    lines.push(line('watch', 'ok', working.length === 1 && !all ? `Watching ${working[0].path}` : text));
+  }
+  for (const w of watch) {
     const key = `watch:${w.id}`;
-    if (!w.enabled) chips.push({ key, tone: 'neutral', label: `Paused ${w.path}` });
-    else if (w.status === 'watching') chips.push({ key, tone: 'success', label: `Watching ${w.path}` });
-    else if (w.status === 'missing') chips.push({ key, tone: 'warning', label: `${w.path} is missing` });
-    else if (w.status === 'error') chips.push({ key, tone: 'danger', label: `Can't watch ${w.path}` });
-    else chips.push({ key, tone: 'neutral', label: `Not watching ${w.path}` });
+    if (!w.enabled) lines.push(line(key, 'off', watch.length === 1 ? 'Watching is turned off' : `Not watching ${w.path}`));
+    else if (w.status === 'missing') lines.push(line(key, 'problem', `Can’t find ${w.path}`));
+    else if (w.status === 'error') lines.push(line(key, 'problem', `Can’t watch ${w.path}`));
+    else if (w.status !== 'watching') lines.push(line(key, 'off', `Not watching ${w.path} right now`));
   }
+  return lines;
+}
 
-  for (const p of status.providers) {
-    const name = PROVIDER_SHORT[p.name] ?? p.label;
-    const key = `provider:${p.name}`;
-    if (p.name === PRIMARY_PROVIDER) {
-      if (!p.configured) chips.push({ key, tone: 'neutral', label: `${name} not set up` });
-      else if (!p.enabled) chips.push({ key, tone: 'neutral', label: `${name} turned off` });
-      else if (p.healthy === false) chips.push({ key, tone: 'danger', label: `${name} can't connect` });
-      else chips.push({ key, tone: 'success', label: `${name} connected` });
-    } else if (p.configured && p.enabled && p.healthy === false) {
-      chips.push({ key, tone: 'danger', label: `${name} can't connect` });
-    }
+/** TMDb is always mentioned; the other sources only when they do its job or are set up and failing. */
+function titleLines(providers: HomeOut['status']['providers']): ServiceLine[] {
+  const line = (key: string, state: ServiceLine['state'], text: string): ServiceLine => ({
+    key: `titles:${key}`,
+    state,
+    text,
+    topic: 'connections',
+  });
+  const lines: ServiceLine[] = [];
+  const main = providers.find((p) => p.name === PRIMARY_PROVIDER);
+  const others = providers.filter((p) => p.name !== PRIMARY_PROVIDER);
+  // Another source with its own key (or the demo's made-up catalogue) can stand in for TMDb.
+  const standIn = others.find((p) => (p.requires_key || p.name === DEMO_PROVIDER) && p.configured && p.enabled && p.healthy !== false);
+  if (main?.configured && main.enabled) {
+    lines.push(
+      main.healthy === false
+        ? line(main.name, 'problem', 'Can’t reach TMDb to look up titles')
+        : line(main.name, 'ok', 'Finding titles with TMDb'),
+    );
+  } else if (standIn) {
+    const source = standIn.name === DEMO_PROVIDER ? 'the demo catalogue' : providerLabel(standIn.name);
+    lines.push(line(standIn.name, 'ok', `Finding titles with ${source}`));
+  } else if (main) {
+    lines.push(
+      main.configured
+        ? line(main.name, 'off', 'TMDb is turned off')
+        : line(main.name, 'problem', 'TMDb needs a key to look up titles'),
+    );
   }
-
-  for (const m of status.media_servers) {
-    chips.push({
-      key: `media:${m.id}`,
-      tone: m.enabled ? 'success' : 'neutral',
-      label: m.enabled ? `${m.name} connected` : `${m.name} turned off`,
-    });
+  for (const p of others) {
+    if (p.configured && p.enabled && p.healthy === false) lines.push(line(p.name, 'problem', `Can’t reach ${providerLabel(p.name)}`));
   }
-  return chips;
+  return lines;
 }
 
-/** "Done · Jellyfin was told" (enabled media servers get a library refresh after each move). */
-export function libraryCaption(servers: HomeOut['status']['media_servers']): string {
-  const names = servers.filter((m) => m.enabled).map((m) => m.name);
-  if (names.length === 0) return 'Done';
-  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-  return `Done · ${list} ${names.length === 1 ? 'was' : 'were'} told`;
+const serverLines = (servers: HomeOut['status']['media_servers']): ServiceLine[] =>
+  servers.map((m) => ({
+    key: `server:${m.id}`,
+    state: m.enabled ? 'ok' : 'off',
+    text: m.enabled ? `Connected to ${m.name}` : `${m.name} isn’t told about new files`,
+    topic: 'connections',
+  }));
+
+/* ------------------------------------------------------------------ headline */
+
+/** How many answers Home waits for: a card about many missing files is one question, not a thousand. */
+export function openQuestions(data: Pick<HomeOut, 'needs_you' | 'needs_you_count'>): number {
+  return data.needs_you.reduce((n, c) => (c.count && c.count > 1 ? n - c.count + 1 : n), data.needs_you_count);
 }
 
-/** "156 files · 2.7 TiB organized" */
-export function totalsLabel(files: number, bytes: number): string {
-  return `${formatNumber(files)} file${files === 1 ? '' : 's'} · ${formatBytes(bytes)} organized`;
+export function headline(count: number, files = true): string {
+  if (count <= 0) return 'Everything is up to date';
+  const noun = files ? 'file' : 'thing';
+  return count === 1 ? `1 ${noun} needs your answer` : `${formatNumber(count)} ${noun}s need your answer`;
 }
 
-/** "3 files need review" / "1 file needs review" / "All caught up" */
-export function needsYouHeading(count: number): string {
-  if (count <= 0) return 'All caught up';
-  return count === 1 ? '1 file needs review' : `${formatNumber(count)} files need review`;
+/** "1,093 files organized so far, 3.8 TB in total." */
+export function totalsSentence(files: number, bytes: number): string {
+  if (files === 0) return 'Nothing yet. Files show up here once they reach your library.';
+  return `${formatNumber(files)} file${files === 1 ? '' : 's'} organized so far${bytes > 0 ? `, ${formatBytes(bytes)} in total` : ''}.`;
 }
-
-/** The card's one-click action; event cards always offer Dismiss. */
-export function primaryAction(card: Pick<NeedsYouCard, 'kind' | 'primary'>): { label: string; action: HomeAction } | null {
-  if (card.primary) return card.primary;
-  return card.kind === 'event' ? { label: 'Dismiss', action: 'dismiss' } : null;
-}
-
-export const ACTION_DONE: Record<HomeAction, string> = {
-  skip: 'Skipped',
-  approve: 'Approved: renaming now',
-  retry: 'Trying again',
-  dismiss: 'Dismissed',
-};
-
-export const SHORT_KIND: Record<MediaKind, string> = {
-  movie: 'Movie',
-  series: 'TV',
-  anime: 'Anime',
-  unknown: 'File',
-};
 
 /* ------------------------------------------------------------------ library rows */
 
-export type LibraryRow =
-  | { type: 'single'; card: LibraryCard }
-  | { type: 'group'; key: string; show: string; season: number; cards: LibraryCard[] };
+/** One line under "Added to your library": a film, an episode, or a run of episodes of one season. */
+export interface LibraryRow {
+  key: string;
+  title: string;
+  says: string;
+  cards: LibraryCard[];
+}
 
 const isEpisode = (c: LibraryCard): c is LibraryCard & { show: string; season: number; episode: number } =>
   !!c.show && typeof c.season === 'number' && typeof c.episode === 'number';
 
+/** "Starfall Station (2016), season 1, episode 3" */
+export const cardName = (c: LibraryCard): string => (isEpisode(c) ? fullTitle(c.show, c.season, c.episode) : c.title);
+
 /** Folds each run of episodes of one show and season (cards newest first) into one row; at most `max` rows. */
 export function libraryRows(cards: LibraryCard[], max = 6): LibraryRow[] {
-  const rows: LibraryRow[] = [];
+  const runs: LibraryCard[][] = [];
   for (const card of cards) {
-    const last = rows[rows.length - 1];
-    if (isEpisode(card) && last) {
-      if (last.type === 'group' && last.show === card.show && last.season === card.season) {
-        last.cards.push(card);
-        continue;
-      }
-      if (last.type === 'single' && isEpisode(last.card) && last.card.show === card.show && last.card.season === card.season) {
-        rows[rows.length - 1] = {
-          type: 'group',
-          key: `group:${last.card.operation_id}`,
-          show: card.show,
-          season: card.season,
-          cards: [last.card, card],
-        };
-        continue;
-      }
+    const run = runs[runs.length - 1];
+    const last = run?.[0];
+    if (last && isEpisode(card) && isEpisode(last) && last.show === card.show && last.season === card.season) {
+      run.push(card);
+      continue;
     }
-    if (rows.length >= max) break;
-    rows.push({ type: 'single', card });
+    if (runs.length >= max) break;
+    runs.push([card]);
   }
-  return rows;
+  return runs.map(libraryRow);
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-
-/** "S04E12" */
-export function episodeCode(season: number, episode: number): string {
-  return `S${pad(season)}E${pad(episode)}`;
-}
-
-/** "S04E10–E12" for a run without gaps, otherwise "Season 4". */
-export function episodeRange(season: number, cards: LibraryCard[]): string {
-  const eps = cards.map((c) => c.episode ?? 0).sort((a, b) => a - b);
-  const first = eps[0];
-  const last = eps[eps.length - 1];
-  const unbroken = new Set(eps).size === eps.length && last - first === eps.length - 1;
-  return unbroken ? `${episodeCode(season, first)}–E${pad(last)}` : `Season ${season}`;
-}
-
-/** The folder a file was moved into ("/media/tv/Show (2013)/Season 04"). */
-export function parentFolder(path: string): string {
-  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  return cut > 0 ? path.slice(0, cut) : path;
+function libraryRow(cards: LibraryCard[]): LibraryRow {
+  const first = cards[0];
+  const bytes = cards.reduce((n, c) => n + c.bytes, 0);
+  const episodes = isEpisode(first);
+  const title = episodes && cards.length > 1 ? `${first.show}, ${seasonName(first.season)}` : cardName(first);
+  const says = `${countFiles(first.kind, cards.length, episodes)} added to ${LIBRARY_NAME[first.kind]}${bytes > 0 ? `, ${formatBytes(bytes)}` : ''}`;
+  return { key: `op:${first.operation_id}`, title, says, cards };
 }

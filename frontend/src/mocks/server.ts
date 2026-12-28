@@ -11,12 +11,14 @@ import type {
   FormatOut,
   FormatValidateRequest,
   FsListing,
+  HomeActionRequest,
   ItemUpdate,
   JobItemOut,
+  MediaServerKind,
   PreviewRequest,
 } from '@/api/types';
 import { tokenize } from '@/lib/expr/tokenizer';
-import { historyPage, homeAction, homeDismissAll, homeOut, resetHomeMock, startNow, undoOperation } from './home';
+import { historyPage, homeAction, homeCompare, homeDismissAll, homeOut, resetHomeMock, startNow, undoOperation } from './home';
 import {
   bindings,
   buildEvents,
@@ -125,8 +127,18 @@ const routes: [string, RegExp, Handler][] = [
   ['GET', /^\/auth\/status$/, () => auth],
   ['POST', /^\/auth\/(login|setup)$/, () => ({ ...auth, authenticated: true, setup_required: false })],
   ['POST', /^\/auth\/logout$/, () => ({ ...auth, authenticated: false })],
-  ['GET', /^\/home$/, () => homeOut()],
-  ['POST', /^\/home\/actions$/, (_m, o) => homeAction(o.body as { key: string; action: string })],
+  // The same folders and media apps Settings shows, so the pages agree.
+  [
+    'GET',
+    /^\/home$/,
+    () =>
+      homeOut({
+        watch: watchers.map(({ id, path, status, enabled }) => ({ id, path, status, enabled })),
+        media_servers: settings.media_servers.map(({ id, kind, name, url, enabled }) => ({ id, kind: kind as MediaServerKind, name, url, enabled })),
+      }),
+  ],
+  ['POST', /^\/home\/actions$/, (_m, o) => homeAction(o.body as HomeActionRequest)],
+  ['GET', /^\/home\/compare\/(\d+)$/, (m) => homeCompare(Number(m[1]))],
   ['POST', /^\/home\/refresh$/, () => ({ cleared: 0 })],
   ['POST', /^\/home\/dismiss-all$/, () => homeDismissAll()],
   ['POST', /^\/watch-folders\/(\d+)\/start-now$/, (m, o) => startNow(Number(m[1]), (o.body as { path?: string } | undefined)?.path)],
@@ -229,6 +241,7 @@ const routes: [string, RegExp, Handler][] = [
     return undefined;
   }],
   ['GET', /^\/operations$/, () => operations],
+  ['POST', /^\/operations\/undo$/, (_m, o) => ({ queued: (o.body as { operation_ids: number[] }).operation_ids.filter((id) => undoOperation(id)).length })],
   ['POST', /^\/operations\/(\d+)\/undo$/, (m) => {
     const fromHome = undoOperation(Number(m[1]));
     if (fromHome) return fromHome;

@@ -12,4 +12,5 @@ export { Badge, StatusPill, JobStatusPill, ItemStatusPill, WatchStatusPill, Dot 
 export { ConfidenceMeter, ProgressBar } from './ConfidenceMeter';
 export { Card, EmptyState, ErrorState, Skeleton, SkeletonRows, Kbd, Stat } from './Card';
 export { PathText, FileName } from './PathText';
+export { Breakable } from './Breakable';
 export { Menu, type MenuItem } from './Menu';

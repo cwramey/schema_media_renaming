@@ -1,9 +1,12 @@
-/** Client-side day grouping for History (Today / Yesterday / "Oct 28"), in local time. */
+/** Client-side day grouping for History (Today / Yesterday / Saturday / October 2), in local time. */
 
 export interface DayGroup<T> {
   /** Local calendar day, YYYY-MM-DD. */
   key: string;
-  label: string;
+  /** "Today", "Yesterday", "Saturday", then "October 2". */
+  name: string;
+  /** The rest of the date: "Friday, October 30" for today, "October 24" for a Saturday. */
+  date: string;
   entries: T[];
 }
 
@@ -28,6 +31,26 @@ export function dayLabel(iso: string, now: Date = new Date(), locale?: string): 
   });
 }
 
+/** Heading of a day in History: a name people use, and the date next to it. */
+export function dayHeading(iso: string, now: Date = new Date(), locale?: string): { name: string; date: string } {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return { name: 'Unknown date', date: '' };
+  const year = d.getFullYear() === now.getFullYear() ? {} : ({ year: 'numeric' } as const);
+  const date = d.toLocaleDateString(locale, { month: 'long', day: 'numeric', ...year });
+  const weekday = d.toLocaleDateString(locale, { weekday: 'long' });
+  const daysAgo = Math.round(
+    (new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) /
+      86_400_000,
+  );
+  if (daysAgo === 0 || daysAgo === 1) {
+    return {
+      name: daysAgo === 0 ? 'Today' : 'Yesterday',
+      date: d.toLocaleDateString(locale, { weekday: 'long', month: 'long', day: 'numeric', ...year }),
+    };
+  }
+  return daysAgo > 1 && daysAgo < 7 ? { name: weekday, date } : { name: date, date: weekday };
+}
+
 /** Group newest-first entries by local day, keeping their order. */
 export function groupByDay<T extends { ts: string }>(entries: readonly T[], now: Date = new Date(), locale?: string): DayGroup<T>[] {
   const groups: DayGroup<T>[] = [];
@@ -37,7 +60,7 @@ export function groupByDay<T extends { ts: string }>(entries: readonly T[], now:
     const key = Number.isNaN(d.getTime()) ? 'unknown' : localDayKey(d);
     let g = index.get(key);
     if (!g) {
-      g = { key, label: dayLabel(e.ts, now, locale), entries: [] };
+      g = { key, ...dayHeading(e.ts, now, locale), entries: [] };
       index.set(key, g);
       groups.push(g);
     }

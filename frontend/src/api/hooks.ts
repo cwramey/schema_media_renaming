@@ -40,6 +40,8 @@ import type {
   HealthOut,
   HistoryPage,
   HomeActionRequest,
+  HomeActionResult,
+  HomeCompare,
   HomeOut,
   HomeClearedResult,
   HomeRefreshResult,
@@ -129,7 +131,7 @@ export function useChangePassword() {
     mutationFn: (body: PasswordChange) => api.post<AuthStatus>('/auth/password', body),
     onSuccess: (status) => qc.setQueryData(qk.authStatus, status),
     // A wrong current password is shown inline by the form.
-    meta: { silent: true, successTitle: 'Password changed: other sessions were signed out' },
+    meta: { silent: true, successTitle: 'Password changed. Every other browser and phone was signed out.' },
   });
 }
 
@@ -143,13 +145,16 @@ export const HOME_POLL_MS = 5_000;
  */
 export const HOME_POLL_LIVE_MS = 60_000;
 
-/** GET /home: polled while the tab is visible (paused in the background), slowly while the socket is open. */
-export function useHome() {
+/**
+ * GET /home: polled while the tab is visible (paused in the background), slowly while the socket is
+ * open. The menu beside every page does the polling; other readers share its data.
+ */
+export function useHome({ poll = true }: { poll?: boolean } = {}) {
   const live = useLiveConnected();
   return useQuery({
     queryKey: qk.home,
     queryFn: ({ signal }) => api.get<HomeOut>('/home', undefined, signal),
-    refetchInterval: live ? HOME_POLL_LIVE_MS : HOME_POLL_MS,
+    refetchInterval: poll && (live ? HOME_POLL_LIVE_MS : HOME_POLL_MS),
     refetchIntervalInBackground: false,
     staleTime: 2_000,
     // The board shows a quiet inline notice instead of a toast every poll.
@@ -157,11 +162,21 @@ export function useHome() {
   });
 }
 
-/** One-click action on a "Needs you" card; the card leaves the board optimistically. */
+/** Size and picture of the two copies behind a "which one do you want?" card. */
+export const useHomeCompare = (itemId: number | null) =>
+  useQuery({
+    queryKey: qk.compare(itemId ?? -1),
+    queryFn: ({ signal }) => api.get<HomeCompare>(`/home/compare/${itemId}`, undefined, signal),
+    enabled: itemId !== null,
+    staleTime: 5 * 60_000,
+    meta: { silent: true },
+  });
+
+/** One-click answer to a "Needs you" card; the card leaves the board optimistically. */
 export function useHomeAction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: HomeActionRequest) => api.post<{ ok: boolean }>('/home/actions', body),
+    mutationFn: (body: HomeActionRequest) => api.post<HomeActionResult>('/home/actions', body),
     onMutate: async (body) => {
       await qc.cancelQueries({ queryKey: qk.home });
       const prev = qc.getQueryData<HomeOut>(qk.home);
@@ -180,9 +195,10 @@ export function useHomeAction() {
     onError: (_e, _b, ctx) => {
       if (ctx?.prev) qc.setQueryData(qk.home, ctx.prev);
     },
-    onSettled: (_d, _e, _b, ctx) => {
+    onSettled: (_d, _e, body, ctx) => {
       void qc.invalidateQueries({ queryKey: qk.home });
       void qc.invalidateQueries({ queryKey: qk.history.all });
+      if (body.key.startsWith('item:')) void qc.invalidateQueries({ queryKey: qk.compare(Number(body.key.slice(5))) });
       const jobId = ctx?.card?.job_id;
       if (typeof jobId === 'number') {
         void qc.invalidateQueries({ queryKey: qk.jobs.detail(jobId) });
@@ -634,7 +650,21 @@ export function useUndoOperation() {
       }
       if (op.item_id !== null) void qc.invalidateQueries({ queryKey: qk.items.detail(op.item_id) });
     },
-    meta: { errorTitle: 'Undo failed', successTitle: 'Rename undone' },
+    meta: { errorTitle: 'Could not put the file back' },
+  });
+}
+
+/** Put a set of files back (a season at once); the server works through them in the background. */
+export function useUndoOperations() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (operation_ids: number[]) => api.post<{ queued: number }>('/operations/undo', { operation_ids }),
+    onSettled: () => {
+      for (const queryKey of [qk.home, qk.history.all, qk.operations.all, qk.jobs.all, qk.items.all]) {
+        void qc.invalidateQueries({ queryKey });
+      }
+    },
+    meta: { errorTitle: 'Could not put the files back' },
   });
 }
 

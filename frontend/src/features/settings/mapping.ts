@@ -2,13 +2,14 @@
  * Pure mappings between the Settings page's friendly controls and the stored settings values.
  * Kept free of React so they can be unit tested (mapping.test.ts).
  */
+import { durationWords } from '@/lib/format';
 import type { ConflictPolicy, FormatOut, FormatPreset, MediaKind, RenameMode, TrashInfo } from '@/api/types';
 
 export type EditKind = Exclude<MediaKind, 'unknown'>;
 export const EDIT_KINDS: readonly EditKind[] = ['movie', 'series', 'anime'];
 
-/** Plural, user-facing kind names (the Settings copy says "Movies / TV / Anime"). */
-export const KIND_PLURAL: Record<EditKind, string> = { movie: 'Movies', series: 'TV', anime: 'Anime' };
+/** Plural, user-facing kind names (the Settings copy says "Films / TV / Anime"). */
+export const KIND_PLURAL: Record<EditKind, string> = { movie: 'Films', series: 'TV', anime: 'Anime' };
 
 /* ------------------------------------------------------------------ segmented presets */
 
@@ -38,37 +39,39 @@ export function selectedKey<V>(options: PresetOption<V>[], value: V, same: (a: V
 
 /* settle_seconds */
 
-export const SETTLE_PRESETS: PresetOption<number>[] = [
-  { key: '30', label: '30 sec', value: 30 },
-  { key: '60', label: '1 min', value: 60 },
-  { key: '120', label: '2 min', value: 120 },
-  { key: '300', label: '5 min', value: 300 },
-];
+export const SETTLE_PRESETS: PresetOption<number>[] = [30, 60, 120, 300].map((value) => ({
+  key: String(value),
+  label: durationWords(value * 1000),
+  value,
+}));
 
-/** "45 sec", "1 min 30 sec", "10 min". */
-export function formatSeconds(s: number): string {
-  if (s < 60) return `${s} sec`;
-  const m = Math.floor(s / 60);
-  const rest = s % 60;
-  return rest ? `${m} min ${rest} sec` : `${m} min`;
-}
-
-export const settleOptions = (seconds: number) =>
-  withCustom(SETTLE_PRESETS, seconds, (a, b) => a === b, (v) => `${formatSeconds(v)} (custom)`);
+export const settleOptions = (seconds: number) => withCustom(SETTLE_PRESETS, seconds, Object.is, (v) => durationWords(v * 1000));
 
 /* min_confidence */
 
-export const CONFIDENCE_PRESETS: PresetOption<number>[] = [
-  { key: 'strict', label: 'Strict 95%', value: 0.95 },
-  { key: 'balanced', label: 'Balanced 85%', value: 0.85 },
-  { key: 'relaxed', label: 'Relaxed 70%', value: 0.7 },
+export interface CardOption<V> {
+  value: V;
+  label: string;
+  description: string;
+  /** Short recommendation next to the name. */
+  tag?: string;
+}
+
+const CONFIDENCE_CARDS: CardOption<number>[] = [
+  { value: 0.95, label: 'Very sure (95%)', description: 'Fewest mistakes, but it asks you more often.' },
+  { value: 0.85, label: 'Fairly sure (85%)', description: 'A good balance.', tag: 'Good for most people' },
+  { value: 0.7, label: 'Reasonably sure (70%)', description: 'Asks less often, with more wrong guesses to undo.' },
 ];
 
-/** Floats from the API (0.8500000001) still count as the preset. */
-export const sameConfidence = (a: number, b: number) => Math.abs(a - b) < 0.005;
-
-export const confidenceOptions = (value: number) =>
-  withCustom(CONFIDENCE_PRESETS, value, sameConfidence, (v) => `Custom ${Math.round(v * 100)}%`);
+/** The choices, plus the stored value when it is none of them. The value itself is the key. */
+export function confidenceCards(value: number): { options: CardOption<string>[]; selected: string } {
+  const same = (c: CardOption<number>) => Math.abs(c.value - value) < 0.005; // 0.8500000001 is still 85%
+  const known = CONFIDENCE_CARDS.find(same);
+  const cards = known
+    ? CONFIDENCE_CARDS
+    : [...CONFIDENCE_CARDS, { value, label: `${Math.round(value * 100)}% sure`, description: 'Your current setting.' }];
+  return { options: cards.map((c) => ({ ...c, value: String(c.value) })), selected: String(known?.value ?? value) };
+}
 
 /* clear_solved_after_hours */
 
@@ -92,7 +95,7 @@ export const clearSolvedOptions = (hours: number | null | undefined) =>
     CLEAR_SOLVED_PRESETS,
     hours === undefined ? CLEAR_SOLVED_DEFAULT : hours,
     (a, b) => a === b,
-    (v) => (v === null ? 'Never' : `${formatHours(v)} (custom)`),
+    (v) => (v === null ? 'Never' : formatHours(v)),
   );
 
 /* delete_replaced_after_days */
@@ -109,7 +112,7 @@ export const deleteReplacedOptions = (days: number | null | undefined) =>
     DELETE_REPLACED_PRESETS,
     days ?? null,
     (a, b) => a === b,
-    (v) => `${formatHours((v ?? 0) * 24)} (custom)`,
+    (v) => formatHours((v ?? 0) * 24),
   );
 
 /** Whether choosing `days` deletes something that is in the trash already (also when that isn't known). */
@@ -121,37 +124,26 @@ export function deletesReplacedNow(days: number | null, trash: TrashInfo | undef
 
 /* ------------------------------------------------------------------ radio cards */
 
-export const MODE_CARDS: { value: RenameMode; label: string; description: string }[] = [
-  { value: 'move', label: 'Move', description: 'The file leaves downloads and goes into your library. Uses no extra space.' },
-  { value: 'copy', label: 'Copy', description: 'Keeps the original in downloads. Uses double the space.' },
-  {
-    value: 'hardlink',
-    label: 'Hardlink',
-    description: 'The file appears in both places but only takes space once. Best if you still seed torrents.',
-  },
-  { value: 'symlink', label: 'Symlink', description: 'Puts a shortcut in your library that points back to downloads.' },
-  {
-    value: 'keeplink',
-    label: 'Keep link',
-    description: 'Moves the file, then leaves a shortcut in downloads so your torrent app can keep seeding.',
-  },
-  {
-    value: 'test',
-    label: 'Test run',
-    description: 'Shows exactly what would happen, but changes nothing. Good for trying new settings.',
-  },
+export const MODE_CARDS: CardOption<RenameMode>[] = [
+  { value: 'move', label: 'Move it', description: 'It leaves downloads and goes into your library. Uses no extra space.', tag: 'Good for most people' },
+  { value: 'copy', label: 'Copy it', description: 'The original stays in downloads. Uses twice the space.' },
+  { value: 'hardlink', label: 'Show it in both places (hardlink)', description: 'Takes up space only once. Best if you keep sharing torrents.' },
+  { value: 'keeplink', label: 'Move it and leave a link behind', description: 'Your torrent app can keep sharing it through the link.' },
+  { value: 'symlink', label: 'Leave it, and put a link in the library (symlink)', description: 'The file itself stays in downloads.' },
+  { value: 'test', label: 'Only pretend (test run)', description: 'Shows what would happen and changes nothing. Good for trying out settings.' },
 ];
 
-export const CONFLICT_CARDS: { value: ConflictPolicy; label: string; description: string }[] = [
-  { value: 'skip', label: 'Ask me', description: 'Leave both files alone and show it in "Needs review". The safest choice.' },
-  {
-    value: 'upgrade',
-    label: 'Keep the better one',
-    description: 'Replace the old file only if the new one is higher quality (resolution, codec, HDR).',
-  },
-  { value: 'overwrite', label: 'Always replace', description: 'The new file wins every time. The old one goes to the trash.' },
-  { value: 'index', label: 'Keep both', description: 'Adds a number to the new file, like "Movie (2026) (2).mkv".' },
-  { value: 'fail', label: 'Stop with an error', description: 'Mark the file as failed and do nothing else.' },
+export const CONFLICT_CARDS: CardOption<ConflictPolicy>[] = [
+  { value: 'skip', label: 'Ask me', description: 'Both files stay where they are until you choose on Home.', tag: 'Safest' },
+  { value: 'upgrade', label: 'Keep the better one', description: 'Replaces your copy only if the new one has better picture quality.' },
+  { value: 'overwrite', label: 'Always use the new one', description: 'The old one goes to the trash.' },
+  { value: 'index', label: 'Keep both', description: 'The new file gets a number in its name.' },
+  { value: 'fail', label: 'Stop and report a problem', description: 'The file is marked as a problem in History.' },
+];
+
+export const AUTO_CARDS: CardOption<'go' | 'ask'>[] = [
+  { value: 'go', label: 'Rename and move it by itself', description: 'You only hear about files it isn’t sure of.', tag: 'Good for most people' },
+  { value: 'ask', label: 'Show it to me first', description: 'Nothing moves until you say yes on Home.' },
 ];
 
 /* ------------------------------------------------------------------ chips */
@@ -229,28 +221,39 @@ export interface NamingOption {
   label: string;
 }
 
-const COMMON: NamingOption[] = [
+/** The apps "I watch with" offers; each has a preset for every kind. */
+export const WATCH_APPS = [
   { value: 'jellyfin', label: 'Jellyfin' },
   { value: 'plex', label: 'Plex' },
-  { value: 'plex-ids', label: 'Plex + IDs' },
   { value: 'emby', label: 'Emby' },
   { value: 'kodi', label: 'Kodi' },
-];
+] as const satisfies readonly NamingOption[];
+export type WatchApp = (typeof WATCH_APPS)[number]['value'];
 
-/**
- * Select options per kind. For anime, Schema's default anime layout is offered as "Anime"
- * (the canvas copy) rather than a second "Schema default" entry with the same expression.
- */
+const APPS: NamingOption[] = [
+  WATCH_APPS[0],
+  WATCH_APPS[1],
+  { value: 'plex-ids', label: 'Plex, with ID numbers' },
+  WATCH_APPS[2],
+  WATCH_APPS[3],
+];
+const OWN_STYLE = 'Schema’s own style';
+const OWN_RULE: NamingOption = { value: 'custom', label: 'My own naming rule' };
+
+/** Select options per kind. Schema's own anime layout is the catalog's "default-anime" preset. */
 export const NAMING_OPTIONS: Record<EditKind, NamingOption[]> = {
-  movie: [...COMMON, { value: 'default', label: 'Schema default' }, { value: 'custom', label: 'Custom…' }],
-  series: [...COMMON, { value: 'default', label: 'Schema default' }, { value: 'custom', label: 'Custom…' }],
+  movie: [...APPS, { value: 'default', label: OWN_STYLE }, OWN_RULE],
+  series: [...APPS, { value: 'default', label: OWN_STYLE }, OWN_RULE],
   anime: [
-    ...COMMON,
-    { value: 'anime', label: 'Anime' },
-    { value: 'anime-absolute', label: 'Anime absolute' },
-    { value: 'custom', label: 'Custom…' },
+    ...APPS,
+    { value: 'anime', label: OWN_STYLE },
+    { value: 'anime-absolute', label: `${OWN_STYLE}, counting episodes 1 to 500` },
+    OWN_RULE,
   ],
 };
+
+export const namingLabel = (kind: EditKind, choice: NamingChoice) =>
+  NAMING_OPTIONS[kind].find((o) => o.value === choice)?.label ?? OWN_RULE.label;
 
 /** Catalog preset id behind a choice ("plex-ids" + series → "plex-ids-series"). */
 export function presetIdFor(choice: NamingChoice, kind: EditKind): string | null {
@@ -271,21 +274,36 @@ export function presetIdFor(choice: NamingChoice, kind: EditKind): string | null
 /** Whitespace-insensitive comparison (formats are often pasted with stray spaces/newlines). */
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 
-/** Which select option an expression corresponds to; anything unrecognised is "custom". */
-export function detectPreset(
-  expression: string | null | undefined,
-  kind: EditKind,
-  presets: readonly Pick<FormatPreset, 'id' | 'kind' | 'expression'>[],
-): NamingChoice {
-  if (!expression) return 'custom';
+type PresetLike = Pick<FormatPreset, 'id' | 'kind' | 'expression'>;
+
+function matchingChoices(expression: string | null | undefined, kind: EditKind, presets: readonly PresetLike[]): NamingChoice[] {
+  if (!expression) return [];
   const target = squash(expression);
-  for (const opt of NAMING_OPTIONS[kind]) {
-    const id = presetIdFor(opt.value, kind);
-    if (!id) continue;
-    const preset = presets.find((p) => p.id === id);
-    if (preset && squash(preset.expression) === target) return opt.value;
-  }
-  return 'custom';
+  return NAMING_OPTIONS[kind]
+    .map((o) => o.value)
+    .filter((choice) => {
+      const preset = presets.find((p) => p.id === presetIdFor(choice, kind));
+      return !!preset && squash(preset.expression) === target;
+    });
+}
+
+/**
+ * Which naming choice each kind uses; anything unrecognised is "custom". Some presets are the same rule
+ * (Kodi's films and Schema's own), so a tie goes to what the other kinds use, then to Schema's own style.
+ */
+export function detectNaming(
+  expressions: Partial<Record<EditKind, string | null>>,
+  presets: readonly PresetLike[],
+): Record<EditKind, NamingChoice> {
+  const ownStyle = (c: NamingChoice) => c === 'default' || c === 'anime';
+  const same = (a: NamingChoice, b: NamingChoice) => a === b || (ownStyle(a) && ownStyle(b));
+  const found = Object.fromEntries(EDIT_KINDS.map((k) => [k, matchingChoices(expressions[k], k, presets)])) as Record<EditKind, NamingChoice[]>;
+  const pick = (k: EditKind): NamingChoice => {
+    const others = EDIT_KINDS.filter((o) => o !== k);
+    const shared = (n: number) => found[k].find((c) => others.filter((o) => found[o].some((x) => same(x, c))).length === n);
+    return shared(2) ?? shared(1) ?? found[k].find(ownStyle) ?? found[k][0] ?? 'custom';
+  };
+  return { movie: pick('movie'), series: pick('series'), anime: pick('anime') };
 }
 
 /** Sample release names for the live naming preview (fictional titles, matching the canvas). */
@@ -295,37 +313,7 @@ export const PREVIEW_SAMPLES: Record<EditKind, string> = {
   anime: '[NeoSubs] Moonlit Harbor - 15 (1080p) [8F3A21C0].mkv',
 };
 
-/** Join a library root and a format output for display ("/media/movies" + "X/X.mkv"). */
-export function joinRoot(root: string | undefined, rel: string): string {
-  if (!root) return rel;
-  const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/';
-  return `${root.replace(/[\\/]+$/, '')}${sep}${rel.replace(/^[\\/]+/, '')}`;
-}
-
 /* ------------------------------------------------------------------ misc */
-
-/** Ids a settings row hands to its control: `<label for={id}>`, help text at `${id}-help`. */
-export const rowIds = (id: string) => ({ id, labelId: `${id}-label`, helpId: `${id}-help` });
-
-export const SECTION_IDS = ['folders', 'naming', 'matching', 'moving', 'connections', 'downloads', 'files', 'account'] as const;
-export type SectionId = (typeof SECTION_IDS)[number];
-
-/** Old `/settings/:tab` URLs → the section that replaced the tab. */
-export const TAB_TO_SECTION: Record<string, SectionId> = {
-  general: 'folders',
-  providers: 'connections',
-  'media-servers': 'connections',
-  mediaservers: 'connections',
-  automation: 'downloads',
-  account: 'account',
-  about: 'account',
-};
-
-/** "#naming" → "naming" when it names a section, else null. */
-export function sectionFromHash(hash: string): SectionId | null {
-  const id = decodeURIComponent(hash.replace(/^#/, ''));
-  return (SECTION_IDS as readonly string[]).includes(id) ? (id as SectionId) : null;
-}
 
 /** "http://192.168.1.20:8096/" → "192.168.1.20:8096". */
 export function hostOf(url: string): string {
@@ -356,27 +344,31 @@ export interface ProviderLike {
   requires_key: boolean;
   configured: boolean;
   healthy: boolean | null;
-  last_error: string | null;
-  requests_made: number;
 }
 
-/** Providers Schema works fine without: never shown as a warning when they aren't set up. */
+/** Providers Schema works fine without: never shown as a problem when they aren't set up. */
 export const OPTIONAL_PROVIDERS = new Set(['tvdb', 'anidb', 'trakt']);
 
-/**
- * Dot + text for a provider row. Unconfigured providers are grey ("Not set up · optional"),
- * never amber; only a configured provider that actually failed is red.
- */
+/** Only a configured provider that actually failed is red; one that isn't set up is grey. */
 export function providerConn(p: ProviderLike, off: boolean): { tone: ConnTone; status: string; needsSetup: boolean } {
   if (p.requires_key && !p.configured) {
-    return { tone: 'neutral', status: OPTIONAL_PROVIDERS.has(p.name) ? 'Not set up · optional' : 'Not set up', needsSetup: true };
+    return OPTIONAL_PROVIDERS.has(p.name)
+      ? { tone: 'neutral', status: 'Not set up. You can do without it.', needsSetup: true }
+      : { tone: 'warning', status: 'Not set up yet. It needs a free key.', needsSetup: true };
   }
   if (off) return { tone: 'neutral', status: 'Turned off', needsSetup: false };
-  if (p.healthy === false) return { tone: 'danger', status: 'Couldn’t connect', needsSetup: false };
-  const lookups = p.requests_made > 0 ? ` · ${p.requests_made.toLocaleString()} lookups` : '';
-  if (!p.requires_key) return { tone: 'success', status: `On · no key needed${lookups}`, needsSetup: false };
-  if (p.healthy === true) return { tone: 'success', status: `Connected${lookups}`, needsSetup: false };
-  return { tone: 'info', status: `Set up${lookups} · not tested yet`, needsSetup: false };
+  if (p.healthy === false) return { tone: 'danger', status: 'Can’t connect', needsSetup: false };
+  if (!p.requires_key) return { tone: 'success', status: 'On', needsSetup: false };
+  if (p.healthy === true) return { tone: 'success', status: 'Connected', needsSetup: false };
+  return { tone: 'info', status: 'Set up. It is checked the first time it is used.', needsSetup: false };
+}
+
+/** What a failing title source needs, from the technical message the server keeps. */
+export function sourceProblem(name: string, error: string | null | undefined): string {
+  const e = (error ?? '').toLowerCase();
+  if (/429|rate limit|banned|too many/.test(e)) return `${name} asked Schema to slow down. It tries again by itself.`;
+  if (/http 40[13]|credentials|client/.test(e)) return `${name} did not accept your key. Check it for typing mistakes, or get a new one.`;
+  return `Schema could not reach ${name}. It tries again by itself. If it stays like this, check your server’s internet connection.`;
 }
 
 /* ------------------------------------------------------------------ lists & languages */

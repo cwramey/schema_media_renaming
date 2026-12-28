@@ -11,35 +11,51 @@
   :root,
   [data-theme='dark'] {
     color-scheme: dark;
-    --ink-950: 15 18 22; /* #0F1216 app bg */
-    --ink-900: 21 24 29; /* #15181D surface */
-    --ink-850: 27 31 37; /* #1B1F25 raised */
-    --ink-800: 38 43 51; /* #262B33 border */
-    --ink-700: 54 61 72; /* #363D48 strong border / hover */
-    --ice-100: 214 237 243; /* #D6EDF3 primary text */
-    --slate-400: 139 149 163; /* #8B95A3 muted text */
-    --accent: 29 198 239; /* brand-sky */
-    --ring: 29 198 239;
-    --success: 52 211 153;
-    --warning: 251 191 36;
-    --danger: 248 113 113;
-    --info: 96 165 250;
+    --ink-950: 19 23 27; /* #13171B app bg */
+    --side: 14 18 21; /* #0E1215 side menu */
+    --ink-900: 27 33 38; /* #1B2126 card */
+    --ink-850: 38 46 53; /* #262E35 raised */
+    --ink-800: 49 59 68; /* #313B44 lines */
+    --ink-700: 74 87 98; /* #4A5762 strong line / hover */
+    --ice-100: 239 244 246; /* #EFF4F6 primary text */
+    --mid: 187 198 206; /* #BBC6CE explanations */
+    --slate-400: 152 166 177; /* #98A6B1 quiet text */
+    --accent: 79 208 240; /* #4FD0F0 */
+    --accbg: 21 51 62; /* #15333E */
+    --ring: 79 208 240;
+    --btn: 69 205 239; /* #45CDEF main button */
+    --btn-ink: 4 34 44; /* #04222C */
+    --success: 99 216 164; /* #63D8A4 */
+    --okbg: 23 50 42; /* #17322A */
+    --warning: 255 190 115; /* #FFBE73: waits for your answer */
+    --askbg: 51 41 27; /* #33291B */
+    --danger: 255 157 148; /* #FF9D94 */
+    --badbg: 59 34 36; /* #3B2224 */
+    --info: 134 184 255;
   }
 
   [data-theme='light'] {
     color-scheme: light;
-    --ink-950: 243 245 248; /* app bg */
-    --ink-900: 255 255 255; /* surface */
-    --ink-850: 247 249 251; /* raised */
-    --ink-800: 216 222 230; /* border */
-    --ink-700: 186 194 205;
-    --ice-100: 21 24 29; /* primary text (#15181D) */
-    --slate-400: 82 92 106; /* muted text, 6:1 on white */
-    --accent: 3 106 140; /* #036A8C: >= 4.8:1 on every light surface and tint */
+    --ink-950: 241 244 246; /* #F1F4F6 app bg */
+    --side: 255 255 255;
+    --ink-900: 255 255 255; /* card */
+    --ink-850: 232 237 241; /* #E8EDF1 raised */
+    --ink-800: 207 216 223; /* #CFD8DF lines */
+    --ink-700: 164 177 187;
+    --ice-100: 20 25 31; /* #14191F primary text */
+    --mid: 67 80 92; /* #43505C explanations */
+    --slate-400: 84 98 110; /* #54626E quiet text, >= 4.5:1 on every light surface */
+    --accent: 3 106 140; /* #036A8C */
+    --accbg: 221 241 248; /* #DDF1F8 */
     --ring: 3 136 178;
+    --btn: 3 106 140;
+    --btn-ink: 255 255 255;
     --success: 4 105 76; /* #04694C */
-    --warning: 154 69 7; /* #9A4507 */
-    --danger: 200 30 30; /* #C81E1E */
+    --okbg: 220 243 233; /* #DCF3E9 */
+    --warning: 138 75 0; /* #8A4B00 */
+    --askbg: 251 235 211; /* #FBEBD3 */
+    --danger: 179 38 30; /* #B3261E */
+    --badbg: 251 228 226; /* #FBE4E2 */
     --info: 29 78 216; /* #1D4ED8 */
   }
 
@@ -49,9 +65,16 @@
   }
 
   body {
-    @apply bg-ink-950 font-sans text-[13px] leading-5 text-ice-100 antialiased;
+    @apply bg-ink-950 font-sans text-base text-ice-100 antialiased;
     font-feature-settings: 'cv11', 'ss01', 'tnum' 0;
     overflow-x: hidden;
+  }
+
+  /* Page and section titles share one voice. */
+  h1,
+  h2 {
+    @apply font-display tracking-[-0.015em];
+    text-wrap: balance;
   }
 
   :focus-visible {
@@ -98,18 +121,12 @@
   .label {
     @apply text-xs font-medium text-muted;
   }
+  /* The tool pages (match workspace, naming formula, file picker) show a lot at once: smaller text. */
+  .dense {
+    @apply text-[13px] leading-5;
+  }
   .tabular {
     font-variant-numeric: tabular-nums;
-  }
-  /* Primary CTA: brand gradient, sized so the label sits on the cyan→azure part (AA with ink text). */
-  .btn-gradient {
-    background-image: linear-gradient(135deg, #0ce7fa, #4998d1 45%, #7a33b3);
-    background-size: 165% 100%;
-    background-position: 0% 50%;
-    transition: background-position 300ms ease, filter 150ms ease, box-shadow 150ms ease;
-  }
-  .btn-gradient:hover:not(:disabled) {
-    background-position: 30% 50%;
   }
   .text-brand-gradient {
     background-image: linear-gradient(135deg, #0ce7fa, #4998d1 45%, #7a33b3);
@@ -145,9 +162,6 @@
   }
   .scrollbar-none::-webkit-scrollbar {
     display: none;
-  }
-  .pb-safe {
-    padding-bottom: env(safe-area-inset-bottom);
   }
 }
 

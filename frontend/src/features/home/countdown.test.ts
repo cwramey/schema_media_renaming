@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clockSkew, formatCountdown, hasSettleWait, settleProgress } from './countdown';
+import { clockSkew, hasSettleWait, settleProgress } from './countdown';
 import type { IncomingFile } from '@/api/types';
 
 const T0 = Date.parse('2026-10-30T19:00:00Z');
@@ -33,9 +33,7 @@ describe('clockSkew', () => {
 
 describe('settleProgress', () => {
   it('counts down to settles_at with the elapsed share of the wait', () => {
-    const p = settleProgress(settling(), T0);
-    expect(p).toEqual({ remainingMs: 48_000, fraction: 0.6, due: false });
-    expect(formatCountdown(p!.remainingMs)).toBe('0:48');
+    expect(settleProgress(settling(), T0)).toEqual({ remainingMs: 48_000, fraction: 0.6, due: false });
   });
 
   it('applies skew: a local clock 10 s behind still shows the server countdown', () => {
@@ -55,17 +53,6 @@ describe('settleProgress', () => {
 
   it('is null for partial (still downloading) files', () => {
     expect(settleProgress(settling({ state: 'partial', settles_at: null, stable_since: null }), T0)).toBeNull();
-  });
-});
-
-describe('formatCountdown', () => {
-  it('rounds seconds up and formats minutes and hours', () => {
-    expect(formatCountdown(48_000)).toBe('0:48');
-    expect(formatCountdown(47_100)).toBe('0:48');
-    expect(formatCountdown(125_000)).toBe('2:05');
-    expect(formatCountdown(3_723_000)).toBe('1:02:03');
-    expect(formatCountdown(0)).toBe('0:00');
-    expect(formatCountdown(-5)).toBe('0:00');
   });
 });
 

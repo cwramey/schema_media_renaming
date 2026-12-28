@@ -284,7 +284,7 @@ def test_automation_runs_go_first_and_slip_in_between_files():
         assert await pipe._next_exec() == (2, [], None)
         assert await pipe._next_exec() == (1, [], None)
 
-        async def run(job_id: int, ids: list[int], mode: object) -> None:
+        async def run(job_id: int, ids: list[int], mode: object, policy: object = None) -> None:
             ran.append(job_id)
 
         pipe._run_execute = run  # type: ignore[method-assign]

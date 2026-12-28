@@ -8,6 +8,10 @@ export default {
   darkMode: ['selector', '[data-theme="dark"]'],
   theme: {
     extend: {
+      screens: {
+        // The side menu sits beside the page from here up; below it is a header on top.
+        nav: '901px',
+      },
       colors: {
         // Surfaces (SPEC §9.1). Swapped wholesale by the light theme.
         ink: {
@@ -21,8 +25,13 @@ export default {
         ice: { 100: v('ice-100') },
         slate: { 400: v('slate-400') },
         muted: v('slate-400'),
+        mid: v('mid'),
         accent: v('accent'),
         ring: v('ring'),
+        side: v('side'),
+        btn: { DEFAULT: v('btn'), ink: v('btn-ink') },
+        // Tinted grounds behind an icon or a message
+        tint: { accent: v('accbg'), success: v('okbg'), warning: v('askbg'), danger: v('badbg') },
         // Brand (constant across themes; brand moments only)
         brand: {
           cyan: '#0CE7FA',
@@ -50,7 +59,6 @@ export default {
       },
       boxShadow: {
         raised: '0 1px 0 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px -12px rgb(0 0 0 / 0.5)',
-        glow: '0 0 0 1px rgb(29 198 239 / 0.25), 0 8px 32px -8px rgb(73 152 209 / 0.45)',
       },
       keyframes: {
         'fade-in': { from: { opacity: '0' }, to: { opacity: '1' } },

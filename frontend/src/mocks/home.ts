@@ -1,6 +1,6 @@
 /**
- * Mock Home board and History feed for `npm run dev:mock`, seeded with the design canvas samples
- * (Never After Dark settling, three bonus clips in "Needs you", Soulm8te & co. in the library).
+ * Mock Home board and History feed for `npm run dev:mock`, seeded with made-up samples
+ * (one file waiting, one downloading, a few questions, a library and a week of history).
  * A tiny simulation moves the settling file through Renaming into the library when its wait ends.
  * Dev-only: never imported by production code paths.
  */
@@ -9,6 +9,9 @@ import type {
   HistoryEntry,
   HistoryFilter,
   HistoryPage,
+  HomeActionRequest,
+  HomeActionResult,
+  HomeCompare,
   HomeOut,
   IncomingFile,
   LibraryCard,
@@ -77,47 +80,88 @@ function seedIncoming() {
 
 let needsYou: NeedsYouCard[] = [];
 
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+const question = (over: Partial<NeedsYouCard> & Pick<NeedsYouCard, 'key' | 'title' | 'reason' | 'reason_code'>): NeedsYouCard => ({
+  kind: 'item',
+  item_id: null,
+  job_id: 1,
+  event_id: null,
+  primary: null,
+  candidate_title: null,
+  season: null,
+  episode: null,
+  confidence: null,
+  media: 'movie',
+  options: [],
+  can_add: false,
+  can_replace: false,
+  ts: ago(4),
+  ...over,
+});
+
+const option = (id: string, title: string, year: number, score: number) => ({
+  id: `tmdb:movie:${id}`,
+  title,
+  year,
+  kind: 'movie' as const,
+  season: null,
+  episode: null,
+  score,
+  poster_url: null,
+});
+
 function seedNeedsYou() {
-  const card = (n: number, title: string, reason: string, label: string, itemId: number, candidate: string): NeedsYouCard => ({
-    key: `item:${itemId}`,
-    kind: 'item',
-    item_id: itemId,
-    job_id: 1,
-    event_id: null,
-    title,
-    reason,
-    reason_code: 'extra',
-    primary: { label, action: 'skip' },
-    candidate_title: candidate,
-    confidence: 0.62,
-    ts: new Date(Date.now() - n * 60_000).toISOString(),
-  });
   needsYou = [
-    card(
-      4,
-      'Blade Runner 2049 Environments Reel by DNEG.mkv',
-      'Looks like a bonus clip. Blade Runner (1982) is already in your library.',
-      'Skip as extra',
-      104,
-      'Blade Runner (1982)',
-    ),
-    card(5, "The Shootout at Top Dollar's.mkv", 'Bonus clip · would overwrite Years When I Was a Child Outside (2008).', 'Skip', 109, 'Years When I Was a Child Outside (2008)'),
-    card(6, 'The Funboy Fight.mkv', 'Bonus clip · same conflict as above.', 'Skip', 112, 'Years When I Was a Child Outside (2008)'),
-    {
+    question({
+      key: 'item:104',
+      item_id: 104,
+      title: 'Low.Tide.1080p.WEB-DL.DDP5.1.H.264-GRP.mkv',
+      reason: 'Not sure this is Low Tide (2003) (71% match)',
+      reason_code: 'low_confidence',
+      primary: { label: 'Use Low Tide (2003)', action: 'approve' },
+      candidate_title: 'Low Tide (2003)',
+      confidence: 0.71,
+      options: [option('701', 'Low Tide', 2003, 0.71), option('702', 'Low Tide', 2019, 0.66)],
+      can_add: true,
+    }),
+    question({
+      key: 'item:109',
+      item_id: 109,
+      title: 'Glass.Harbor.2011.2160p.UHD.BluRay.HDR.x265-GRP.mkv',
+      reason: 'A file with that name already exists (Glass Harbor (2011))',
+      reason_code: 'conflict',
+      primary: { label: 'Skip', action: 'skip' },
+      candidate_title: 'Glass Harbor (2011)',
+      confidence: 0.98,
+      can_add: true,
+      can_replace: true,
+      ts: ago(5),
+    }),
+    question({
+      key: 'item:112',
+      item_id: 112,
+      title: 'The Funboy Fight.mkv',
+      reason: 'Looks like a bonus clip of Paper Moons (2004).',
+      reason_code: 'extra',
+      primary: { label: 'Skip as extra', action: 'skip' },
+      candidate_title: 'Paper Moons (2004)',
+      confidence: 0.62,
+      can_add: true,
+      ts: ago(6),
+    }),
+    question({
       key: 'group:8',
       kind: 'group',
-      item_id: null,
       job_id: 8,
-      event_id: null,
       count: 1019,
       title: "1,019 files from job 'tv' no longer exist at their source",
       reason: 'The file was moved or deleted before Schema could rename it',
       reason_code: 'source_missing',
       primary: { label: 'Dismiss all', action: 'dismiss' },
-      candidate_title: null,
-      confidence: null,
-      ts: new Date(Date.now() - 9 * 60_000).toISOString(),
-    },
+      media: 'unknown',
+      ts: ago(9),
+    }),
   ];
 }
 
@@ -128,6 +172,28 @@ let totalFiles = 156;
 let totalBytes = 2.7 * 1024 ** 4;
 let nextOpId = 300;
 
+const entry = (over: Partial<HistoryEntry> & Pick<HistoryEntry, 'key' | 'type' | 'ts' | 'title' | 'source'>): HistoryEntry => ({
+  kind: 'movie',
+  destination: null,
+  detail: null,
+  bytes: 0,
+  mode: null,
+  operation_id: null,
+  item_id: null,
+  job_id: null,
+  can_undo: false,
+  can_fix: false,
+  can_add: false,
+  show: null,
+  season: null,
+  episode: null,
+  confidence: null,
+  started_at: null,
+  moved_at: null,
+  replaced: false,
+  ...over,
+});
+
 function moved(
   operation_id: number,
   title: string,
@@ -137,7 +203,8 @@ function moved(
   ts: string,
   kind: MediaKind = 'movie',
 ): HistoryEntry {
-  return {
+  const ep = /^(.*) · S(\d+)E(\d+)$/.exec(title);
+  return entry({
     key: `op:${operation_id}`,
     type: 'moved',
     ts,
@@ -145,15 +212,19 @@ function moved(
     kind,
     source: from,
     destination: to,
-    detail: null,
     bytes,
     mode: 'move',
     operation_id,
-    item_id: null,
-    job_id: null,
+    item_id: operation_id,
+    job_id: 1,
     can_undo: true,
-    can_fix: false,
-  };
+    show: ep ? ep[1] : null,
+    season: ep ? Number(ep[2]) : null,
+    episode: ep ? Number(ep[3]) : null,
+    confidence: 0.98,
+    started_at: new Date(Date.parse(ts) - 45_000).toISOString(),
+    moved_at: ts,
+  });
 }
 
 const FILLER = [
@@ -169,40 +240,37 @@ const FILLER = [
 
 function seedHistory() {
   history = [
-    {
+    entry({
       key: 'op:240',
       type: 'undone',
       ts: at(0, 11, 42),
       title: 'Iron Orchard (2023)',
-      kind: 'movie',
       source: `${DL}/Iron Orchard 2023 2160p WEB-DL DDP5.1 Atmos HDR10 HEVC-CMRG.mkv`,
       destination: `${MOVIES}/Iron Orchard (2023)/Iron Orchard (2023).mkv`,
-      detail: 'Undone: put back in downloads',
+      detail: `Moved back to ${DL}`,
       bytes: 18.2 * GB,
       mode: 'move',
       operation_id: 240,
-      item_id: null,
-      job_id: null,
-      can_undo: false,
-      can_fix: false,
-    },
-    {
+      item_id: 240,
+      job_id: 1,
+      can_add: true,
+      confidence: 0.97,
+      started_at: at(0, 11, 20),
+      moved_at: at(0, 11, 21),
+    }),
+    entry({
       key: 'item:150',
       type: 'problem',
       ts: at(0, 9, 15),
-      title: 'Harbor.Lights.S01E01.mkv',
+      title: 'Harbor.Lights.S01E01',
       kind: 'series',
       source: `${DL}/Harbor.Lights.S01E01.mkv`,
-      destination: null,
-      detail: 'Could not reach TheTVDB to look it up',
-      bytes: 0,
-      mode: null,
-      operation_id: null,
+      detail: 'Not enough free space to move this file',
       item_id: 109,
       job_id: 1,
-      can_undo: false,
       can_fix: true,
-    },
+      started_at: at(0, 9, 14),
+    }),
     moved(
       203,
       'Soulm8te (2026)',
@@ -238,23 +306,18 @@ function seedHistory() {
         'series',
       ),
     ),
-    {
-      key: 'item:104',
+    entry({
+      key: 'item:103',
       type: 'skipped',
-      ts: at(2, 19, 4),
-      title: 'Blade Runner 2049 Environments Reel by DNEG.mkv',
-      kind: 'movie',
-      source: `${DL}/Blade Runner 2049 Environments Reel by DNEG.mkv`,
-      destination: null,
-      detail: 'Matched Blade Runner (1982) · a file with that name already exists',
-      bytes: 0,
-      mode: null,
-      operation_id: null,
-      item_id: 104,
+      ts: at(2, 19, 5),
+      title: 'Sample',
+      source: `${DL}/True.Romance.1993/sample.mkv`,
+      detail: 'Sample clip',
+      item_id: 103,
       job_id: 1,
-      can_undo: false,
-      can_fix: true,
-    },
+      can_add: true,
+      started_at: at(2, 19, 3),
+    }),
     moved(
       200,
       "Trick 'r Treat (2007)",
@@ -289,21 +352,21 @@ function libraryRecent(): LibraryCard[] {
   return history
     .filter((e) => e.type === 'moved' && e.operation_id !== null && e.destination)
     .slice(0, 12)
-    .map((e) => {
-      const ep = /^(.*) · S(\d+)E(\d+)$/.exec(e.title);
-      return {
-        operation_id: e.operation_id as number,
-        title: e.title,
-        kind: e.kind,
-        destination: e.destination as string,
-        ts: e.ts,
-        bytes: e.bytes,
-        can_undo: e.can_undo,
-        show: ep ? ep[1] : null,
-        season: ep ? Number(ep[2]) : null,
-        episode: ep ? Number(ep[3]) : null,
-      };
-    });
+    .map(({ operation_id, item_id, title, kind, destination, ts, bytes, can_undo, mode, replaced, show, season, episode }) => ({
+      operation_id: operation_id as number,
+      item_id,
+      title,
+      kind,
+      destination: destination as string,
+      ts,
+      bytes,
+      can_undo,
+      mode,
+      replaced,
+      show,
+      season,
+      episode,
+    }));
 }
 
 export function resetHomeMock() {
@@ -342,7 +405,7 @@ function tick() {
 
 /* ------------------------------------------------------------------ handlers */
 
-export function homeOut(): HomeOut {
+export function homeOut(status: Pick<HomeOut['status'], 'watch' | 'media_servers'>): HomeOut {
   tick();
   return {
     needs_you_count: needsYou.reduce((n, c) => n + (c.count ?? 1), 0),
@@ -351,10 +414,9 @@ export function homeOut(): HomeOut {
     renaming,
     library: { recent: libraryRecent(), total_files: totalFiles, total_bytes: totalBytes },
     status: {
-      watch: [{ id: 1, path: DL, status: 'watching', enabled: true }],
+      ...status,
       // The demo catalogue's AniDB ban is not Home's business: optional providers stay quiet.
       providers: providers.filter((p) => p.name === 'tmdb' || p.name === 'tvmaze'),
-      media_servers: [{ id: 'jf1', kind: 'jellyfin', name: 'Jellyfin', url: 'http://192.168.1.20:8096', enabled: true }],
     },
     server_time: new Date().toISOString(),
   };
@@ -366,33 +428,49 @@ export function homeDismissAll(): { cleared: number } {
   return { cleared };
 }
 
-export function homeAction(body: { key: string; action: string }): { ok: true } {
+const gone = (path: string) => new ApiError(404, 'That card is gone', 'That card is gone', path);
+
+export function homeAction(body: HomeActionRequest): HomeActionResult {
   const card = needsYou.find((c) => c.key === body.key);
-  if (!card) throw new ApiError(404, 'That card is gone', 'That card is gone', '/home/actions');
-  needsYou = needsYou.filter((c) => c.key !== body.key);
-  if (body.action === 'skip' && card.kind === 'item') {
+  if (!card) {
+    // "Add it again" / "Try again" from History and the library list.
+    const old = history.find((e) => `item:${e.item_id}` === body.key && (e.can_add || e.can_fix));
+    if (!old || body.action !== 'retry') throw gone('/home/actions');
     history = [
-      {
-        key: card.key,
-        type: 'skipped',
-        ts: new Date().toISOString(),
-        title: card.title,
-        kind: 'movie',
-        source: `${DL}/${card.title}`,
-        destination: null,
-        detail: card.reason,
-        bytes: 0,
-        mode: null,
-        operation_id: null,
-        item_id: card.item_id,
-        job_id: card.job_id,
-        can_undo: false,
-        can_fix: true,
-      },
+      moved(nextOpId++, old.title, old.source, old.destination ?? `${MOVIES}/${old.title}/${old.title}.mkv`, old.bytes, new Date().toISOString(), old.kind),
+      ...history.filter((e) => e !== old),
+    ];
+    return { ok: true };
+  }
+  needsYou = needsYou.filter((c) => c.key !== body.key);
+  if (body.action === 'dismiss') return { ok: true };
+  const now = new Date().toISOString();
+  if (body.action === 'skip') {
+    const { key, title, media, item_id, job_id } = card;
+    history = [
+      entry({ key, type: 'skipped', ts: now, title, kind: media, source: `${DL}/${title}`, detail: 'Skipped', item_id, job_id, can_add: true }),
       ...history,
     ];
+  } else {
+    const picked = card.options.find((o) => o.id === body.candidate_id);
+    const name = picked ? `${picked.title} (${picked.year})` : (card.candidate_title ?? card.title);
+    history = [
+      { ...moved(nextOpId++, name, `${DL}/${card.title}`, `${MOVIES}/${name}/${name}.mkv`, 4.2 * GB, now, card.media), replaced: body.action === 'replace' },
+      ...history,
+    ];
+    totalFiles += 1;
   }
   return { ok: true };
+}
+
+export function homeCompare(itemId: number): HomeCompare {
+  const card = needsYou.find((c) => c.item_id === itemId);
+  if (!card) throw gone(`/home/compare/${itemId}`);
+  const have = `${card.candidate_title}.mkv`;
+  return {
+    existing: { path: `${MOVIES}/${card.candidate_title}/${have}`, name: have, size: 7.4 * GB, resolution: '1080p', hdr: false },
+    incoming: { path: `${DL}/${card.title}`, name: card.title, size: 21.6 * GB, resolution: '2160p', hdr: true },
+  };
 }
 
 export function startNow(folderId: number, path?: string): { started: number } {
@@ -413,7 +491,7 @@ export function historyPage(query: Record<string, unknown> | undefined): History
   const kind = query?.kind as MediaKind | undefined;
   const limit = typeof query?.limit === 'number' ? query.limit : 50;
   const offset = query?.before ? Number(query.before) : 0;
-  const type = { all: null, moved: 'moved', skipped: 'skipped', problems: 'problem' }[filter];
+  const type = { all: null, moved: 'moved', skipped: 'skipped', problems: 'problem', undone: 'undone' }[filter];
   const matching = history.filter(
     (e) =>
       (!type || e.type === type) &&
@@ -429,7 +507,8 @@ export function undoOperation(id: number): OperationOut | null {
   const e = history.find((x) => x.operation_id === id);
   if (!e) return null;
   if (e.type !== 'moved') throw new ApiError(409, 'Already undone', 'Already undone', `/operations/${id}/undo`);
-  Object.assign(e, { type: 'undone', can_undo: false, detail: 'Undone: put back where it was' });
+  Object.assign(e, { type: 'undone', can_undo: false, can_add: true, detail: 'Moved back to downloads', ts: new Date().toISOString() });
+  history = [e, ...history.filter((x) => x !== e)];
   totalFiles -= 1;
   totalBytes -= e.bytes;
   return {

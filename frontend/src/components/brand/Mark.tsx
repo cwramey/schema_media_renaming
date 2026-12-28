@@ -110,7 +110,7 @@ export function Splash({ done, minMs = 400, onGone }: { done: boolean; minMs?: n
   return (
     <div
       className={cn(
-        'fixed inset-0 z-[200] flex items-center justify-center bg-[#0F1216]',
+        'fixed inset-0 z-[200] flex items-center justify-center bg-ink-950',
         leaving ? 'animate-fade-out' : 'animate-fade-in',
       )}
       role="status"

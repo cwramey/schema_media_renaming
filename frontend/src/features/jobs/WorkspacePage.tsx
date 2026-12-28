@@ -447,7 +447,7 @@ export default function WorkspacePage() {
   const conflict = settings.data?.conflict_policy;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="dense flex h-full min-h-0 flex-col">
       {/* ---------------------------------------------------------- top bar */}
       <div className="border-b border-ink-800 bg-ink-900/60">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 md:px-6">
@@ -478,7 +478,7 @@ export default function WorkspacePage() {
             {conflict && (
               <Tooltip content={CONFLICT_INFO[conflict].description}>
                 <Link
-                  to="/settings#moving"
+                  to="/settings#asking/conflict"
                   className="hidden items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted hover:text-ice-100 lg:inline-flex"
                 >
                   <ShieldQuestion className="h-3.5 w-3.5" />

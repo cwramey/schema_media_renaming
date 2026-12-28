@@ -29,15 +29,15 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
         onChange={(e) => onChange(e.target.checked, e)}
         className={cn(
           'peer h-4 w-4 cursor-pointer appearance-none rounded border border-ink-700 bg-ink-950 transition-colors',
-          'checked:border-brand-sky checked:bg-brand-sky indeterminate:border-brand-sky indeterminate:bg-brand-sky',
+          'checked:border-btn checked:bg-btn indeterminate:border-btn indeterminate:bg-btn',
           'hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50',
         )}
         {...rest}
       />
       {indeterminate ? (
-        <Minus className="pointer-events-none absolute h-3 w-3 text-[#0F1216]" strokeWidth={3} aria-hidden />
+        <Minus className="pointer-events-none absolute h-3 w-3 text-btn-ink" strokeWidth={3} aria-hidden />
       ) : (
-        checked && <Check className="pointer-events-none absolute h-3 w-3 text-[#0F1216]" strokeWidth={3} aria-hidden />
+        checked && <Check className="pointer-events-none absolute h-3 w-3 text-btn-ink" strokeWidth={3} aria-hidden />
       )}
     </span>
   );
@@ -56,16 +56,16 @@ export interface SwitchProps {
   label?: ReactNode;
   disabled?: boolean;
   id?: string;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg';
   className?: string;
   'aria-label'?: string;
   'aria-describedby'?: string;
 }
 
 export function Switch({ checked, onChange, label, disabled, id, size = 'md', className, ...aria }: SwitchProps) {
-  const track = size === 'sm' ? 'h-4 w-7' : 'h-5 w-9';
-  const knob = size === 'sm' ? 'h-3 w-3' : 'h-4 w-4';
-  const shift = size === 'sm' ? 'translate-x-3' : 'translate-x-4';
+  const track = { sm: 'h-4 w-7', md: 'h-5 w-9', lg: 'h-[30px] w-[52px]' }[size];
+  const knob = { sm: 'h-3 w-3', md: 'h-4 w-4', lg: 'h-[22px] w-[22px]' }[size];
+  const shift = { sm: 'translate-x-3', md: 'translate-x-4', lg: 'translate-x-[25px]' }[size];
   const sw = (
     <button
       id={id}
@@ -78,16 +78,17 @@ export function Switch({ checked, onChange, label, disabled, id, size = 'md', cl
         'relative inline-flex shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors',
         'disabled:cursor-not-allowed disabled:opacity-50',
         track,
-        checked ? 'bg-brand-sky' : 'bg-ink-700',
+        checked ? 'bg-btn' : 'bg-ink-700',
         !label && className,
       )}
       {...aria}
     >
       <span
         className={cn(
-          'inline-block translate-x-0.5 rounded-full bg-white shadow transition-transform',
+          'inline-block rounded-full shadow transition-transform',
+          checked ? 'bg-btn-ink' : 'bg-white',
           knob,
-          checked && shift,
+          checked ? shift : size === 'lg' ? 'translate-x-[3px]' : 'translate-x-0.5',
         )}
       />
     </button>

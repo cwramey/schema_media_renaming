@@ -16,7 +16,7 @@ router = APIRouter()
 @router.get("/history", response_model=HistoryPage)
 def history(
     session: SessionDep,
-    filter: Literal["all", "moved", "skipped", "problems"] = "all",
+    filter: Literal["all", "moved", "skipped", "problems", "undone"] = "all",
     q: Annotated[str | None, Query(max_length=500)] = None,
     kind: Literal["movie", "series", "anime"] | None = None,
     before: Annotated[str | None, Query(max_length=64, description="next_before of the previous page")] = None,

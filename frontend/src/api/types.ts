@@ -791,7 +791,19 @@ export interface IncomingFile {
   title_guess: string | null;
 }
 
-export type HomeAction = 'skip' | 'approve' | 'retry' | 'dismiss';
+export type HomeAction = 'skip' | 'approve' | 'retry' | 'dismiss' | 'pick' | 'replace' | 'keep_both';
+
+/** One suggested answer to "Which film is this?" (`pick` takes its id). */
+export interface HomeOption {
+  id: string;
+  title: string;
+  year: number | null;
+  kind: MediaKind;
+  season: number | null;
+  episode: number | null;
+  score: number;
+  poster_url: string | null;
+}
 
 export type NeedsYouReason =
   | 'low_confidence'
@@ -823,7 +835,18 @@ export interface NeedsYouCard {
   reason_code: NeedsYouReason;
   primary: { label: string; action: HomeAction } | null;
   candidate_title: string | null;
+  /** The matched episode of a series. */
+  season: number | null;
+  episode: number | null;
   confidence: number | null;
+  /** What the file looks like: words the question ("Which film is this?"). */
+  media: MediaKind;
+  /** Questions about the match: best first, at most 3. */
+  options: HomeOption[];
+  /** It has a match and a name: `approve` moves it as it is. */
+  can_add: boolean;
+  /** Its place in the library is taken: `replace` and `keep_both` apply. */
+  can_replace: boolean;
   ts: DateTimeString;
 }
 
@@ -838,12 +861,16 @@ export interface RenamingCard {
 
 export interface LibraryCard {
   operation_id: number;
+  item_id?: number | null;
   title: string;
   kind: MediaKind;
   destination: string;
   ts: DateTimeString;
   bytes: number;
   can_undo: boolean;
+  /** How the file got there, and whether it took another file's place: decides what Undo will do. */
+  mode?: string | null;
+  replaced?: boolean;
   /** Series episodes: the matched show ("Starfall Station (2016)") and its numbers; null otherwise. */
   show?: string | null;
   season?: number | null;
@@ -886,6 +913,29 @@ export interface HomeOut {
 export interface HomeActionRequest {
   key: string;
   action: HomeAction;
+  /** `pick`: which suggestion is right. */
+  candidate_id?: string;
+}
+
+export interface HomeActionResult {
+  ok: boolean;
+  /** The answer led to another question (the picked film is already in the library). */
+  still_asking?: boolean;
+}
+
+export interface FileFacts {
+  path: string;
+  name: string;
+  size: number;
+  /** "1080p", "2160p"; null when it can't be told. */
+  resolution: string | null;
+  hdr: boolean;
+}
+
+/** GET /home/compare/{item_id}: the copy in the library and the new file (null: gone). */
+export interface HomeCompare {
+  existing: FileFacts | null;
+  incoming: FileFacts | null;
 }
 
 /** POST /home/dismiss-all: every review card is dismissed. */
@@ -912,7 +962,7 @@ export interface StartNowResult {
 
 /* ------------------------------------------------------------------ history */
 
-export type HistoryFilter = 'all' | 'moved' | 'skipped' | 'problems';
+export type HistoryFilter = 'all' | 'moved' | 'skipped' | 'problems' | 'undone';
 export type HistoryEntryType = 'moved' | 'skipped' | 'problem' | 'undone';
 
 export interface HistoryEntry {
@@ -933,6 +983,20 @@ export interface HistoryEntry {
   job_id: number | null;
   can_undo: boolean;
   can_fix: boolean;
+  /** Left alone or put back, and could still be added (Home action `retry`). */
+  can_add: boolean;
+  /** Series episodes: the matched show and its numbers, so a season folds into one entry. */
+  show: string | null;
+  season: number | null;
+  episode: number | null;
+  /** How sure the match was (0..1). */
+  confidence: number | null;
+  /** When the import that handled the file began. */
+  started_at: DateTimeString | null;
+  /** When the file was renamed (`ts` of a put-back entry is the undo). */
+  moved_at: DateTimeString | null;
+  /** It took the place of a file that was already there. */
+  replaced: boolean;
 }
 
 /** GET /history: newest first; pass `next_before` back as `before` for older entries. */

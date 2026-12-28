@@ -61,19 +61,19 @@ doesn't, except for the metadata providers you enable.
 ## 2. First-run setup
 
 1. **Create the admin account** (`/setup`).
-2. **Settings → General → Allowed roots:** every folder Schema may read or write, e.g. `/storage`,
+2. **Settings → Folders → More options → Folders Schema may touch:** every folder Schema may read or write, e.g. `/storage`,
    `/watch`, `/output`. Schema refuses any path outside these, in the file browser, jobs, watch
    folders, webhooks and every file operation (checked again at execution time, with symlinks
    resolved).
-3. **Library roots** per kind (where renamed files go), e.g. `/storage/media/Movies`,
+3. **Finished files go here** (Settings → Folders), one folder per kind, e.g. `/storage/media/Movies`,
    `/storage/media/TV`, `/storage/media/Anime`. Formats are relative to these.
-4. **Default mode and conflict policy.** Start with mode **test** (a dry run that touches nothing)
-   until the previews look right.
-5. **Settings → Providers:** TMDb / TheTVDB / AniDB / Trakt keys (TVmaze needs none). Enter them
+4. **Settings → Moving and cleanup → What should happen to the downloaded file?** Start with
+   **Only pretend (test run)** (a dry run that touches nothing) until the previews look right.
+5. **Settings → Connections → Where titles come from:** TMDb / TheTVDB / AniDB / Trakt keys (TVmaze needs none). Enter them
    here rather than as environment variables, which anyone with `docker inspect` can read (§6).
-6. **Settings → Automation:** copy the webhook API key for download clients (§7) and add path
-   mappings.
-7. **Watch folders** (optional): add `/watch` (or any folder inside the allowed roots).
+6. **Settings → Connections → Your download app:** the steps and the secret key for your download
+   client (§7), and path mappings if it runs in its own container.
+7. **Downloads folder** (Settings → Folders, optional): add `/watch` (or any folder inside the allowed roots).
 
 To try it without real media, start a throwaway container with `-e SCHEMA_DEMO=1`. It builds a
 fictional library under `/config/demo` and matches it offline.
@@ -192,7 +192,7 @@ With conflict policy **overwrite** (or **upgrade** when the new file wins), the 
 
 Every trash folder has a `schema-trash.json` manifest (original → trashed path). Undo restores from
 it. By default Schema never deletes replaced files. To have it do so, choose a time in **Settings →
-Moving files → Delete replaced files** (`delete_replaced_after_days`): once an hour it deletes the files
+Moving and cleanup → Delete replaced files** (`delete_replaced_after_days`): once an hour it deletes the files
 listed in manifests older than that, and nothing else in those folders. Undo can't bring a deleted file
 back. Plex, Jellyfin and Emby ignore dot-folders.
 
@@ -224,7 +224,7 @@ back. Plex, Jellyfin and Emby ignore dot-folders.
 Each top-level folder of `/mnt/user` is its own share. Keep downloads and media in **one** share
 (`data/downloads`, `data/media`) and map only that (§3); the template used to map all of `/mnt/user`,
 which also exposed `appdata`, `system`, `domains` and `isos`. When you change the mapping, update
-Settings → Allowed roots, library roots, watch folders and path mappings to the new paths; Undo of
+Settings → Folders (downloads, library, folders Schema may touch) and the path mappings to the new paths; Undo of
 operations done before the change refers to the old paths.
 
 **Non-root mode on Unraid:** `chown -R 99:100 /mnt/user/appdata/schema` (root mode already did this
@@ -290,7 +290,7 @@ sub-path such as `/schema/` is not supported) and forward WebSockets for `/api/w
 * **Keep provider keys out of environment variables.** `docker inspect schema` shows every
   variable in clear text to anyone who can use Docker on the host (as does the container view in
   Portainer or UGOS), and compose files end up in backups and repositories. Enter the keys in
-  Settings → Providers, where they're stored in `/config`, then remove the variables: while set,
+  Settings → Connections, where they're stored in `/config`, then remove the variables: while set,
   they override what's saved in the UI.
 
 ### Tailscale Serve
@@ -358,7 +358,7 @@ directly instead of going through the proxy.
 
 ## 7. Download clients
 
-Every webhook needs the API key from **Settings → Automation**, sent as the `X-Api-Key` header.
+Every webhook needs the API key from **Settings → Connections → Your download app**, sent as the `X-Api-Key` header.
 Keep it off command lines (they show up in process lists and logs): read it from a file or an
 environment variable, as the hooks below do.
 
@@ -397,7 +397,7 @@ note and Schema falls back to rescanning.
 
 ## 8. Media servers
 
-**Settings → Media servers → Add**, then **Test**:
+**Settings → Connections → Where you watch**: connect the app, then **Test**:
 
 | Server | URL | Credential |
 |---|---|---|
@@ -467,7 +467,7 @@ docker compose logs -f schema
 
 | Symptom | Cause / fix |
 |---|---|
-| `Refused: ... is outside the allowed roots` | Add the folder under Settings → Allowed roots. The path must be inside after symlinks are resolved. |
+| `Refused: ... is outside the allowed roots` | Add the folder under Settings → Folders → More options → Folders Schema may touch. The path must be inside after symlinks are resolved. |
 | `Permission denied` on move | The `PUID` user needs write access to the source folder (to remove the original) and the destination. Check `PUID`/`PGID`/`SUP_GROUP_IDS`. |
 | `Can't hardlink across filesystems` | Source and destination are on different disks/shares or in different mounts. Use copy/move, or mount the common parent once (§3). |
 | Every move is slow (copies instead of renaming) | Downloads and library are separate mounts, even if on one disk. Mount their common parent once (§3). |

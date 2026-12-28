@@ -23,7 +23,7 @@ export function Page({
   return (
     <div
       className={cn(
-        'mx-auto w-full px-4 py-5 md:px-6 md:py-6',
+        'dense mx-auto w-full px-4 py-5 md:px-6 md:py-6',
         width === 'narrow' ? 'max-w-3xl' : width === 'wide' ? 'max-w-[1600px]' : 'max-w-7xl',
         className,
       )}

@@ -210,6 +210,8 @@ class ExecuteRequest(BaseModel):
     item_ids: list[int] | None = None  # default: every MATCHED + APPROVED item in the job
     mode: RenameMode | None = None  # override the job's mode for this run
     q: str | None = Field(default=None, max_length=500)  # without item_ids: only runnable items matching this text
+    # What to do when the destination exists, for this run only (default: the conflict_policy setting).
+    conflict_policy: ConflictPolicy | None = None
 
 
 class PreviewRequest(BaseModel):
@@ -496,12 +498,26 @@ NeedsYouReason = Literal[
     "low_confidence", "conflict", "extra", "sample", "no_match", "crc_mismatch", "error", "interrupted", "event",
     "source_missing", "episode_mismatch",
 ]
-HomeActionName = Literal["skip", "approve", "retry", "dismiss"]
+HomeActionName = Literal["skip", "approve", "retry", "dismiss", "pick", "replace", "keep_both"]
+CardKind = Literal["movie", "series", "anime", "unknown"]
 
 
 class HomeAction(BaseModel):
     label: str
     action: HomeActionName
+
+
+class HomeOption(BaseModel):
+    """One suggested answer to "which film / show is this?" (the ``pick`` action takes its id)."""
+
+    id: str
+    title: str
+    year: int | None = None
+    kind: CardKind = "unknown"
+    season: int | None = None
+    episode: int | None = None
+    score: float = 0.0
+    poster_url: str | None = None
 
 
 class NeedsYouCard(BaseModel):
@@ -516,7 +532,13 @@ class NeedsYouCard(BaseModel):
     reason_code: NeedsYouReason
     primary: HomeAction | None = None
     candidate_title: str | None = None
+    season: int | None = None  # the matched episode of a series
+    episode: int | None = None
     confidence: float | None = None
+    media: CardKind = "unknown"  # what the file looks like: words the question ("Which film is this?")
+    options: list[HomeOption] = Field(default_factory=list)  # questions about the match: best first, <= 3
+    can_add: bool = False  # it has a match and a name: "approve" would move it as it is
+    can_replace: bool = False  # the destination is taken: "replace" and "keep_both" apply
     ts: datetime
 
 
@@ -529,17 +551,18 @@ class RenamingCard(BaseModel):
     job_progress: float | None = None
 
 
-CardKind = Literal["movie", "series", "anime", "unknown"]
-
-
 class LibraryCard(BaseModel):
     operation_id: int
+    item_id: int | None = None
     title: str
     kind: CardKind
     destination: str
     ts: datetime
     bytes: int = 0
     can_undo: bool = False
+    # What Undo will do: a move goes back, a copy or link is removed, a replaced file returns.
+    mode: str | None = None
+    replaced: bool = False
     # Series episodes: the matched show ("Starfall Station (2016)") and its numbers, so Home can fold
     # a run of episodes of one show into one row. None for movies and unmatched files.
     show: str | None = None
@@ -589,10 +612,31 @@ class HomeOut(BaseModel):
 class HomeActionIn(BaseModel):
     key: str = Field(min_length=1, max_length=64)
     action: HomeActionName
+    candidate_id: str | None = Field(default=None, max_length=255)  # "pick": which match is right
 
 
 class OkOut(BaseModel):
     ok: bool = True
+
+
+class HomeActionOut(OkOut):
+    # Set when the answer led to another question (the picked film is already in the library).
+    still_asking: bool | None = None
+
+
+class FileFacts(BaseModel):
+    path: str
+    name: str
+    size: int
+    resolution: str | None = None  # "1080p", "2160p"; None when it can't be told
+    hdr: bool = False
+
+
+class HomeCompareOut(BaseModel):
+    """GET /api/home/compare/{item_id}: the file in the library and the new one, side by side."""
+
+    existing: FileFacts | None = None  # None: nothing is in the way any more
+    incoming: FileFacts | None = None  # None: the new file is gone
 
 
 class StartNowIn(BaseModel):
@@ -630,6 +674,23 @@ class HistoryEntry(BaseModel):
     job_id: int | None = None
     can_undo: bool = False
     can_fix: bool = False
+    can_add: bool = False  # left alone or put back, and could still be added (Home action "retry")
+    # Series episodes: the matched show and its numbers, so a season can fold into one entry.
+    show: str | None = None
+    season: int | None = None
+    episode: int | None = None
+    confidence: float | None = None  # how sure the match was (0..1); None without a match
+    started_at: datetime | None = None  # when the import that handled the file began
+    moved_at: datetime | None = None  # when the file was renamed (``ts`` of an undone entry is the undo)
+    replaced: bool = False  # took the place of a file that was already there
+
+
+class UndoManyIn(BaseModel):
+    operation_ids: list[int] = Field(min_length=1, max_length=500)
+
+
+class UndoManyOut(BaseModel):
+    queued: int  # how many files are being put back
 
 
 class HistoryPage(BaseModel):

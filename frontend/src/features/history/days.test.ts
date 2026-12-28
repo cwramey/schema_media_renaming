@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayLabel, groupByDay, localDayKey, relativeDay } from './days';
+import { dayHeading, dayLabel, groupByDay, localDayKey, relativeDay } from './days';
 
 // Local-time fixtures so the test holds in any timezone.
 const local = (y: number, mo: number, d: number, h = 12, mi = 0) => new Date(y, mo - 1, d, h, mi).toISOString();
@@ -23,6 +23,18 @@ describe('dayLabel', () => {
   });
 });
 
+describe('dayHeading', () => {
+  it('names the last days and dates the older ones', () => {
+    const heading = (iso: string) => dayHeading(iso, NOW, 'en-US');
+    expect(heading(local(2026, 10, 30, 0, 5))).toEqual({ name: 'Today', date: 'Friday, October 30' });
+    expect(heading(local(2026, 10, 29, 23, 59))).toEqual({ name: 'Yesterday', date: 'Thursday, October 29' });
+    expect(heading(local(2026, 10, 24))).toEqual({ name: 'Saturday', date: 'October 24' });
+    expect(heading(local(2026, 10, 23))).toEqual({ name: 'October 23', date: 'Friday' });
+    expect(heading(local(2025, 12, 31))).toEqual({ name: 'December 31, 2025', date: 'Wednesday' });
+    expect(heading('nope')).toEqual({ name: 'Unknown date', date: '' });
+  });
+});
+
 describe('groupByDay', () => {
   it('groups newest-first entries by local day, keeping order', () => {
     const entries = [
@@ -32,10 +44,10 @@ describe('groupByDay', () => {
       { id: 4, ts: local(2026, 10, 28, 19, 4) },
     ];
     const groups = groupByDay(entries, NOW, 'en-US');
-    expect(groups.map((g) => [g.label, g.entries.map((e) => e.id)])).toEqual([
+    expect(groups.map((g) => [g.name, g.entries.map((e) => e.id)])).toEqual([
       ['Today', [1]],
       ['Yesterday', [2, 3]],
-      ['Oct 28', [4]],
+      ['Wednesday', [4]],
     ]);
     expect(groups[0].key).toBe(localDayKey(NOW));
   });

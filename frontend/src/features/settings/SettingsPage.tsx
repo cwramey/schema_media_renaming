@@ -1,131 +1,122 @@
-import { useEffect, useRef, type MouseEvent } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useFormatCatalog, useFormats, useProviders, useSettings, useWatchFolders } from '@/api/hooks';
-import { useDocumentTitle, usePrefersReducedMotion } from '@/lib/hooks';
-import { SaveIndicator } from './controls';
-import { SECTION_IDS, TAB_TO_SECTION, sectionFromHash, type SectionId } from './mapping';
-import { FoldersSection } from './sections/FoldersSection';
-import { NamingSection } from './sections/NamingSection';
-import { MatchingSection } from './sections/MatchingSection';
-import { MovingSection } from './sections/MovingSection';
-import { ConnectionsSection } from './sections/ConnectionsSection';
-import { DownloadsSection } from './sections/DownloadsSection';
-import { FileTypesSection } from './sections/FileTypesSection';
-import { AccountSection } from './sections/AccountSection';
+import { useEffect, useMemo, useState, type ComponentType } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { ChevronRight, Search } from 'lucide-react';
+import { useAuthStatus, useSettings } from '@/api/hooks';
+import { cn } from '@/lib/cn';
+import { useDocumentTitle } from '@/lib/hooks';
+import { parseTopicHash, topicLink, type SettingsTopic } from '@/lib/routes';
+import { controlBase } from '@/components/ui';
+import { TOPICS } from '@/components/layout/nav';
+import { PageHead, Screen } from '@/components/layout/Screen';
+import { TopicNav } from '@/components/layout/SideMenu';
+import { findSettings, type SettingKey } from './catalog';
+import { SaveNote } from './controls';
+import { StoryPanel } from './StoryPanel';
+import { TargetContext } from './target';
+import { AccountTopic } from './topics/AccountTopic';
+import { AskingTopic } from './topics/AskingTopic';
+import { ConnectionsTopic } from './topics/ConnectionsTopic';
+import { FoldersTopic } from './topics/FoldersTopic';
+import { MovingTopic } from './topics/MovingTopic';
+import { NamesTopic } from './topics/NamesTopic';
 
-const SECTION_TITLES: Record<SectionId, string> = {
-  folders: 'Folders & watching',
-  naming: 'Naming',
-  matching: 'Matching',
-  moving: 'Moving files',
-  connections: 'Connections',
-  downloads: 'Download clients',
-  files: 'File types',
-  account: 'Account & app',
+const PAGES: Record<SettingsTopic, ComponentType> = {
+  folders: FoldersTopic,
+  names: NamesTopic,
+  asking: AskingTopic,
+  moving: MovingTopic,
+  connections: ConnectionsTopic,
+  account: AccountTopic,
 };
 
-function scrollToSection(id: string, smooth: boolean) {
-  const el = document.getElementById(id);
-  if (!el) return false;
-  el.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
-  document.getElementById(`${id}-h`)?.focus({ preventScroll: true });
-  return true;
-}
-
-/** Settings: one long page, eight sections in the order a file travels. Everything autosaves. */
+/** Settings, one topic at a time (`/settings#names`), with the story of what they add up to. */
 export default function SettingsPage() {
-  useDocumentTitle('Settings');
-  const location = useLocation();
+  const { hash, key: visit } = useLocation();
   const navigate = useNavigate();
-  const { tab } = useParams();
-  const reduced = usePrefersReducedMotion();
+  const { topic: named, row } = parseTopicHash(hash);
+  const topic = named ?? 'folders';
+  const info = TOPICS.find((t) => t.id === topic) ?? TOPICS[0];
+  const Topic = PAGES[topic];
+  useDocumentTitle(`${info.label} · Settings`);
 
-  // Data the tall sections need before their final height is known.
-  const settings = useSettings();
-  const watch = useWatchFolders();
-  const providers = useProviders();
-  const formats = useFormats();
-  const catalog = useFormatCatalog();
-  const ready = ![settings, watch, providers, formats, catalog].some((q) => q.isPending);
-
-  // Old /settings/:tab links land on the section that replaced the tab.
-  const target = sectionFromHash(location.hash) ?? (tab ? (TAB_TO_SECTION[tab] ?? null) : null);
-  const scrolledFor = useRef<string | null>(null);
-  const jumped = useRef(false);
+  const [query, setQuery] = useState('');
+  const found = useFound(query);
+  // Every topic starts at its top, and choosing one ends the search.
   useEffect(() => {
-    if (!ready || !target || scrolledFor.current === location.key) return;
-    if (jumped.current) {
-      // The chip nav already scrolled (smoothly); this location change is just its URL update.
-      jumped.current = false;
-      scrolledFor.current = location.key;
-      return;
-    }
-    const key = location.key;
-    // Let the freshly rendered rows lay out first, then once more after late content (previews,
-    // connection checks) has settled, unless the reader has started scrolling by then.
-    let userMoved = false;
-    const stop = () => {
-      userMoved = true;
-    };
-    const events = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const;
-    events.forEach((e) => window.addEventListener(e, stop, { passive: true, once: true }));
-    const raf = requestAnimationFrame(() => {
-      scrolledFor.current = key;
-      scrollToSection(target, false);
-    });
-    const timer = setTimeout(() => {
-      if (!userMoved) scrollToSection(target, false);
-    }, 600);
-    return () => {
-      cancelAnimationFrame(raf);
-      clearTimeout(timer);
-      events.forEach((e) => window.removeEventListener(e, stop));
-    };
-  }, [ready, target, location.key]);
-
-  const jump = (e: MouseEvent<HTMLAnchorElement>, id: SectionId) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-    e.preventDefault();
-    jumped.current = true;
-    navigate({ pathname: '/settings', hash: `#${id}` }, { replace: true });
-    scrollToSection(id, !reduced);
-  };
+    setQuery('');
+    if (!row) document.getElementById('main')?.scrollTo({ top: 0 });
+  }, [visit, topic, row]);
+  const target = useMemo(() => ({ key: row, visit }), [row, visit]);
 
   return (
-    <div className="mx-auto w-full max-w-[960px] px-4 pb-24 pt-6 md:px-6 md:pt-9">
-      <header className="mb-7 flex flex-col gap-3.5">
-        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
-          <div className="min-w-0 flex-[1_1_320px]">
-            <h1 className="text-2xl font-bold tracking-tight text-ice-100 md:text-[30px] md:leading-tight">Settings</h1>
-            <p className="mt-1 text-[13px] text-muted md:text-sm">
-              Every option in one place, top to bottom in the order a file travels. Each one says what it does in plain words.
-            </p>
-          </div>
-          <SaveIndicator />
+    <Screen wide className="gap-7">
+      <TopicNav className="flex flex-wrap gap-1 nav:hidden" />
+      <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
+        <div className="min-w-0 flex-[1_1_380px]">
+          <PageHead title={info.label} lead={info.lead} />
         </div>
-        <nav aria-label="Jump to section" className="flex flex-wrap gap-2">
-          {SECTION_IDS.map((id, i) => (
-            <a
-              key={id}
-              href={`#${id}`}
-              onClick={(e) => jump(e, id)}
-              className="inline-flex min-h-9 items-center rounded-full border border-ink-800 bg-ink-900 px-3 text-[13px] font-medium text-ice-100/80 transition-colors hover:border-ink-700 hover:text-ice-100"
-            >
-              {i + 1} · {SECTION_TITLES[id]}
-            </a>
-          ))}
-        </nav>
-      </header>
-      <div className="flex flex-col gap-6">
-        <FoldersSection />
-        <NamingSection />
-        <MatchingSection />
-        <MovingSection />
-        <ConnectionsSection />
-        <DownloadsSection />
-        <FileTypesSection />
-        <AccountSection />
+        <div className="flex w-full flex-col gap-1.5 sm:w-[300px]">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-muted" aria-hidden />
+            <input
+              type="search"
+              aria-label="Find a setting"
+              placeholder="Find a setting"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && found[0]) navigate(topicLink(found[0].topic, found[0].key));
+              }}
+              className={cn(controlBase, 'h-[46px] rounded-[10px] pl-11 pr-3.5 text-base')}
+            />
+          </div>
+          <SaveNote />
+        </div>
       </div>
-    </div>
+      {query.trim() && <Found found={found} />}
+      <TargetContext.Provider value={target}>
+        <div className="flex flex-wrap items-start gap-8">
+          <div className="flex min-w-0 flex-[999_1_480px] flex-col gap-9 max-sm:basis-full">
+            <Topic />
+          </div>
+          {topic !== 'account' && <StoryPanel topic={topic} className="flex-[1_1_320px] max-sm:basis-full" />}
+        </div>
+      </TargetContext.Provider>
+    </Screen>
+  );
+}
+
+/** Settings that aren't on the page right now (no media app yet, not a demo) are not offered. */
+function useFound(query: string) {
+  const demo = useAuthStatus().data?.demo;
+  const servers = useSettings().data?.media_servers.length ?? 0;
+  return useMemo(() => {
+    const hidden = new Set<SettingKey>();
+    if (!demo) hidden.add('demo');
+    if (servers === 0) hidden.add('tellServer').add('serverPaths');
+    return findSettings(query, hidden);
+  }, [query, demo, servers]);
+}
+
+function Found({ found }: { found: ReturnType<typeof findSettings> }) {
+  return (
+    <section aria-label="Matching settings" className="rounded-2xl bg-ink-900 p-2">
+      {found.map((f) => (
+        <Link
+          key={f.key}
+          to={topicLink(f.topic, f.key)}
+          className="flex items-center gap-3 rounded-[10px] px-4 py-3 transition-colors hover:bg-ink-850"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">{f.label}</span>
+            <span className="text-[15px] text-mid">In {TOPICS.find((t) => t.id === f.topic)?.label}</span>
+          </span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-mid" aria-hidden />
+        </Link>
+      ))}
+      {found.length === 0 && (
+        <p className="p-4 text-mid">No setting matches that. Try a simpler word, like “trash” or “subtitles”.</p>
+      )}
+    </section>
   );
 }

@@ -9,29 +9,29 @@ import {
   clearSolvedOptions,
   deletesReplacedNow,
   deleteReplacedOptions,
-  confidenceOptions,
-  detectPreset,
-  formatSeconds,
+  detectNaming,
+  confidenceCards,
+  namingLabel,
+  WATCH_APPS,
+  EDIT_KINDS,
   hostOf,
-  joinRoot,
   normalizeExtension,
   normalizePath,
   presetIdFor,
   providerConn,
-  sameConfidence,
-  sectionFromHash,
   selectedKey,
   settleOptions,
+  sourceProblem,
 } from './mapping';
 
 describe('settle presets', () => {
   it('maps the four presets to seconds', () => {
     const opts = settleOptions(120);
     expect(opts.map((o) => [o.label, o.value])).toEqual([
-      ['30 sec', 30],
-      ['1 min', 60],
-      ['2 min', 120],
-      ['5 min', 300],
+      ['30 seconds', 30],
+      ['1 minute', 60],
+      ['2 minutes', 120],
+      ['5 minutes', 300],
     ]);
     expect(selectedKey(opts, 120)).toBe('120');
   });
@@ -39,36 +39,21 @@ describe('settle presets', () => {
   it('shows a stored non-preset value as an extra custom option', () => {
     const opts = settleOptions(45);
     expect(opts).toHaveLength(5);
-    expect(opts[4]).toMatchObject({ key: 'custom', value: 45, label: '45 sec (custom)', custom: true });
+    expect(opts[4]).toMatchObject({ key: 'custom', value: 45, label: '45 seconds', custom: true });
     expect(selectedKey(opts, 45)).toBe('custom');
-    expect(settleOptions(90)[4].label).toBe('1 min 30 sec (custom)');
-  });
-
-  it('formats seconds', () => {
-    expect(formatSeconds(30)).toBe('30 sec');
-    expect(formatSeconds(600)).toBe('10 min');
   });
 });
 
-describe('confidence presets', () => {
-  it('maps Strict/Balanced/Relaxed to 0.95/0.85/0.70', () => {
-    const opts = confidenceOptions(0.85);
-    expect(opts.map((o) => [o.key, o.value])).toEqual([
-      ['strict', 0.95],
-      ['balanced', 0.85],
-      ['relaxed', 0.7],
-    ]);
+describe('how sure it has to be', () => {
+  it('offers 95, 85 and 70 percent, and tolerates float noise from the API', () => {
+    expect(confidenceCards(0.8500000001)).toMatchObject({ selected: '0.85', options: [{ value: '0.95' }, { value: '0.85' }, { value: '0.7' }] });
   });
 
-  it('tolerates float noise from the API', () => {
-    expect(sameConfidence(0.8500000001, 0.85)).toBe(true);
-    expect(selectedKey(confidenceOptions(0.70000001), 0.70000001, sameConfidence)).toBe('relaxed');
-  });
-
-  it('adds a custom option for other thresholds', () => {
-    const opts = confidenceOptions(0.6);
-    expect(opts.at(-1)).toMatchObject({ key: 'custom', label: 'Custom 60%', value: 0.6 });
-    expect(selectedKey(opts, 0.6, sameConfidence)).toBe('custom');
+  it('keeps showing another stored threshold', () => {
+    const { options, selected } = confidenceCards(0.6);
+    expect(options).toHaveLength(4);
+    expect(options.at(-1)).toMatchObject({ value: selected, label: '60% sure' });
+    expect(Number(selected)).toBe(0.6);
   });
 });
 
@@ -91,8 +76,8 @@ describe('clear solved mapping', () => {
 
   it('shows other values as custom', () => {
     const opts = clearSolvedOptions(48);
-    expect(opts.at(-1)).toMatchObject({ key: 'custom', value: 48, label: 'After 2 days (custom)' });
-    expect(clearSolvedOptions(5).at(-1)?.label).toBe('After 5 hours (custom)');
+    expect(opts.at(-1)).toMatchObject({ key: 'custom', value: 48, label: 'After 2 days' });
+    expect(clearSolvedOptions(5).at(-1)?.label).toBe('After 5 hours');
   });
 });
 
@@ -104,7 +89,7 @@ describe('delete replaced files mapping', () => {
   it('is off by default, also on an older server without the setting', () => {
     expect(selectedKey(deleteReplacedOptions(undefined), null)).toBe('never');
     expect(deleteReplacedOptions(undefined)).toHaveLength(4);
-    expect(deleteReplacedOptions(1).at(-1)).toMatchObject({ key: 'custom', value: 1, label: 'After 1 day (custom)' });
+    expect(deleteReplacedOptions(1).at(-1)).toMatchObject({ key: 'custom', value: 1, label: 'After 1 day' });
   });
 
   it('asks first when files would be deleted right away', () => {
@@ -163,58 +148,67 @@ describe('naming preset detection', () => {
     expect(presetIdFor('custom', 'movie')).toBeNull();
   });
 
+  const film = (expression: string | undefined) => detectNaming({ movie: expression }, presets).movie;
+  const anime = (expression: string) => detectNaming({ anime: expression }, presets).anime;
+
   it('recognises preset expressions, ignoring stray whitespace', () => {
-    expect(detectPreset('{ny}/{ny}', 'movie', presets)).toBe('plex');
-    expect(detectPreset('  {ny} [tmdbid-{tmdbid}]/{ny}\n', 'movie', presets)).toBe('jellyfin');
-    expect(detectPreset("{ny}/{ny}{' - ' + edition}", 'movie', presets)).toBe('default');
-    expect(detectPreset('{n}/{n} - {absolute}', 'anime', presets)).toBe('anime-absolute');
-    expect(detectPreset('{n}/{n} - {s00e00}', 'anime', presets)).toBe('anime');
+    expect(film('{ny}/{ny}')).toBe('plex');
+    expect(film('  {ny} [tmdbid-{tmdbid}]/{ny}\n')).toBe('jellyfin');
+    expect(anime('{n}/{n} - {absolute}')).toBe('anime-absolute');
+    expect(anime('{n}/{n} - {s00e00}')).toBe('anime');
   });
 
   it('treats unknown, empty and other-kind expressions as custom', () => {
-    expect(detectPreset('{n} hand made', 'movie', presets)).toBe('custom');
-    expect(detectPreset(undefined, 'movie', presets)).toBe('custom');
-    expect(detectPreset('{ny}/Season {s}/{ny} - {s00e00}', 'movie', presets)).toBe('custom');
+    expect(film('{n} hand made')).toBe('custom');
+    expect(film(undefined)).toBe('custom');
+    expect(film('{ny}/Season {s}/{ny} - {s00e00}')).toBe('custom');
+  });
+
+  it('tells Kodi films from Schema’s own (the same rule) by what TV and anime use', () => {
+    const own = "{ny}/{ny}{' - ' + edition}";
+    const all = [...presets, { id: 'kodi-movie', kind: 'movie' as const, expression: own }, { id: 'kodi-series', kind: 'series' as const, expression: 'kodi tv' }, { id: 'default-series', kind: 'series' as const, expression: 'own tv' }];
+    expect(detectNaming({ movie: own, series: 'own tv', anime: '{n}/{n} - {s00e00}' }, all)).toEqual({ movie: 'default', series: 'default', anime: 'anime' });
+    expect(detectNaming({ movie: own, series: 'kodi tv' }, all).movie).toBe('kodi');
+    expect(detectNaming({ movie: own }, all).movie).toBe('default');
+  });
+});
+
+describe('naming choices', () => {
+  it('can set every watch app for films, TV and anime in one go', () => {
+    for (const app of WATCH_APPS) for (const k of EDIT_KINDS) expect(presetIdFor(app.value, k)).toBe(`${app.value}-${k}`);
+  });
+
+  it('names a choice', () => {
+    expect(namingLabel('movie', 'plex-ids')).toBe('Plex, with ID numbers');
+    expect(namingLabel('anime', 'custom')).toBe('My own naming rule');
   });
 });
 
 describe('provider connection status', () => {
-  const base = { requires_key: true, configured: false, healthy: null, last_error: null, requests_made: 0 };
+  const base = { requires_key: true, configured: false, healthy: null };
 
-  it('shows unconfigured optional providers as grey, never amber', () => {
+  it('shows a missing optional source as grey, and missing TMDb as something to do', () => {
     for (const name of ['tvdb', 'anidb', 'trakt']) {
-      expect(providerConn({ ...base, name }, false)).toEqual({ tone: 'neutral', status: 'Not set up · optional', needsSetup: true });
+      expect(providerConn({ ...base, name }, false)).toEqual({ tone: 'neutral', status: 'Not set up. You can do without it.', needsSetup: true });
     }
-    expect(providerConn({ ...base, name: 'tmdb' }, false).tone).toBe('neutral');
+    expect(providerConn({ ...base, name: 'tmdb' }, false)).toMatchObject({ tone: 'warning', needsSetup: true });
   });
 
   it('is green when connected, red only when a configured provider fails', () => {
-    expect(providerConn({ ...base, name: 'tmdb', configured: true, healthy: true, requests_made: 405 }, false)).toMatchObject({
+    expect(providerConn({ ...base, name: 'tmdb', configured: true, healthy: true }, false)).toMatchObject({
       tone: 'success',
-      status: 'Connected · 405 lookups',
+      status: 'Connected',
     });
     expect(providerConn({ ...base, name: 'tmdb', configured: true, healthy: false }, false).tone).toBe('danger');
     expect(providerConn({ ...base, name: 'tvmaze', requires_key: false, configured: true }, false)).toMatchObject({
       tone: 'success',
-      status: 'On · no key needed',
+      status: 'On',
     });
     expect(providerConn({ ...base, name: 'tvmaze', requires_key: false, configured: true }, true).status).toBe('Turned off');
   });
 });
 
 describe('misc helpers', () => {
-  it('parses section hashes', () => {
-    expect(sectionFromHash('#naming')).toBe('naming');
-    expect(sectionFromHash('#nope')).toBeNull();
-    expect(sectionFromHash('')).toBeNull();
-  });
-
-  it('joins library roots and relative paths', () => {
-    expect(joinRoot('/media/movies/', 'A (2020)/A (2020).mkv')).toBe('/media/movies/A (2020)/A (2020).mkv');
-    expect(joinRoot('D:\\Media', 'A.mkv')).toBe('D:\\Media\\A.mkv');
-    expect(joinRoot(undefined, 'A.mkv')).toBe('A.mkv');
-  });
-
   it('shows host:port of a server URL', () => {
     expect(hostOf('http://192.168.1.20:8096/')).toBe('192.168.1.20:8096');
     expect(hostOf('not a url')).toBe('not a url');
@@ -246,5 +240,15 @@ describe('misc helpers', () => {
       expect(s.keyFile?.content).toBe('X-Api-Key: SECRET-KEY');
     }
     expect(clientSnippet('sabnzbd', 'http://nas:8420', 'K').keyFile).toBeUndefined();
+  });
+});
+
+describe('what a failing title source needs', () => {
+  it('says what to do about it, not what the website answered', () => {
+    expect(sourceProblem('TMDb', 'tmdb: GET /3/configuration: HTTP 401 (credentials rejected)')).toMatch(/did not accept your key/);
+    expect(sourceProblem('TMDb', 'tmdb: GET /3/search: HTTP 429 (rate limited)')).toMatch(/slow down/);
+    expect(sourceProblem('AniDB', 'Banned for 30 min (too many requests)')).toMatch(/slow down/);
+    expect(sourceProblem('TVmaze', 'tvmaze: GET /shows timed out')).toMatch(/could not reach TVmaze/);
+    expect(sourceProblem('TVmaze', null)).toMatch(/could not reach TVmaze/);
   });
 });

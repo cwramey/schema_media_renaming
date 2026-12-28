@@ -52,8 +52,8 @@ export function EmptyState({ title, description, action, className, compact, ico
         </div>
       )}
       <div className="max-w-sm">
-        <p className={cn('font-semibold text-ice-100', compact ? 'text-[13px]' : 'text-sm')}>{title}</p>
-        {description && <p className="mt-1 text-xs text-muted">{description}</p>}
+        <p className={cn('font-semibold text-ice-100', compact ? 'text-sm' : 'text-base')}>{title}</p>
+        {description && <p className="mt-1 text-sm text-mid">{description}</p>}
       </div>
       {action}
     </div>
