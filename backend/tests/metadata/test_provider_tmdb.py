@@ -67,6 +67,24 @@ async def test_search_series_maps_fields_and_sends_key(tmdb, api) -> None:
     assert route.calls.last.request.headers["User-Agent"].startswith("Schema/")
 
 
+async def test_search_finds_titles_written_with_an_ampersand(tmdb, api) -> None:
+    """TMDb's "Trial and Error" results leave out "Trial & Error" (2017), and a release name can't hold "&"."""
+    def show(sid: int, name: str, year: int) -> dict:
+        return {"id": sid, "name": name, "first_air_date": f"{year}-01-01"}
+
+    old, japanese, wanted = (show(1, "Trial and Error", 1988), show(2, "Trial and Error", 2022),
+                             show(3, "Trial & Error", 2017))  # fmt: skip
+    answers = {"Trial and Error": [old, japanese], "Trial & Error": [wanted, old, japanese]}
+    route = api.get("/search/tv").mock(
+        side_effect=lambda request: httpx.Response(200, json={"results": answers[request.url.params["query"]]}))
+    assert [(s.title, s.year) for s in await tmdb.search_series("Trial and Error")] == [
+        ("Trial and Error", 1988), ("Trial & Error", 2017), ("Trial and Error", 2022)]
+    assert route.call_count == 2
+    answers["Andor"] = []
+    await tmdb.search_series("Andor")
+    assert route.call_count == 3, "only the word 'and' is searched twice"
+
+
 async def test_bearer_token_auth(api, clock) -> None:
     p = TmdbProvider(ProviderCredentials(tmdb_api_key="eyJhbGciOi.fake.token"), cache=ResponseCache(None))
     route = api.get("/search/movie").mock(return_value=httpx.Response(200, json={"results": []}))
@@ -180,3 +198,9 @@ async def test_healthcheck_and_lookup(tmdb, api) -> None:
     assert await tmdb.lookup_series_id("tvdb", "88001") == "4100"
     assert route.calls.last.request.url.params["external_source"] == "tvdb_id"
     assert await tmdb.lookup_series_id("anidb", "1") is None
+    route = api.get("/find/tt0113277").mock(
+        return_value=httpx.Response(200, json={"tv_results": [{"id": 1}], "movie_results": [{"id": 949}]})
+    )
+    assert await tmdb.lookup_movie_id("imdb", "tt0113277") == "949"
+    assert route.calls.last.request.url.params["external_source"] == "imdb_id"
+    assert await tmdb.lookup_movie_id("tvdb", "1") is None

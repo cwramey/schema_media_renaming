@@ -8,6 +8,7 @@ import { historySearchLink } from '@/lib/routes';
 import { Button, IconButton, controlBase } from '@/components/ui';
 import { Mark, Wordtype } from '@/components/brand/Mark';
 import { ImportDrawer } from '@/features/import/ImportDrawer';
+import { ErrorBoundary } from './ErrorBoundary';
 import { NAV } from './nav';
 import { preloadRoutes } from './preload';
 
@@ -170,6 +171,7 @@ function Banners() {
 /** Top bar (Home · History · Settings, search, Import files) over a scrolling page. No sidebar. */
 export function AppShell() {
   const { data } = useAuthStatus();
+  const { pathname } = useLocation();
   const [params, setParams] = useSearchParams();
   useLiveUpdates(!!data && (!data.auth_enabled || data.authenticated));
 
@@ -199,8 +201,12 @@ export function AppShell() {
       </a>
       <TopBar onImport={openImport} />
       <Banners />
-      <main id="main" className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-        <Outlet />
+      {/* Keyed by path: every page starts at the top, and job 2 doesn't open with job 1's mode,
+          filters and selection (Import from an open job goes straight to the new one). */}
+      <main key={pathname} id="main" className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+        <ErrorBoundary>
+          <Outlet />
+        </ErrorBoundary>
       </main>
       <ImportDrawer open={importOpen} onClose={closeImport} />
     </div>

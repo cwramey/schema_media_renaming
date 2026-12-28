@@ -194,7 +194,14 @@ class FixturesProvider(MetadataProvider):
 
     async def lookup_series_id(self, source: str, value: str) -> str | None:
         """Find our id for a series known elsewhere (episode-level fallback via shared ids)."""
-        for s in self._series.values():
-            if str(s.get("ids", {}).get(source)) == str(value):
-                return s["id"]
+        return self._lookup(self._series, source, value)
+
+    async def lookup_movie_id(self, source: str, value: str) -> str | None:
+        return self._lookup(self._movies, source, value)
+
+    @staticmethod
+    def _lookup(items: dict[str, dict[str, Any]], source: str, value: str) -> str | None:
+        for item in items.values():
+            if str(item.get("ids", {}).get(source)) == str(value):
+                return item["id"]
         return None

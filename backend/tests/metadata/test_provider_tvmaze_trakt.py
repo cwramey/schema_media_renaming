@@ -133,6 +133,9 @@ async def test_trakt_movie_flow(trakt, trakt_api) -> None:
 async def test_trakt_lookup_and_healthcheck(trakt, trakt_api) -> None:
     trakt_api.get("/search/tvdb/88001").mock(return_value=httpx.Response(200, json=DATA["trakt_search_show"]))
     assert await trakt.lookup_series_id("tvdb", "88001") == "3301"
+    route = trakt_api.get("/search/imdb/tt5100001").mock(return_value=httpx.Response(200, json=DATA["trakt_search_movie"]))
+    assert await trakt.lookup_movie_id("imdb", "tt5100001") == "501"
+    assert route.calls.last.request.url.params["type"] == "movie"
     health = trakt_api.get("/genres/movies").mock(return_value=httpx.Response(200, json=[]))
     await trakt.healthcheck()
     assert health.calls.last.request.headers["trakt-api-key"] == "trakt-id"

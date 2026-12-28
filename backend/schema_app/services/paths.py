@@ -19,6 +19,9 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from schema_app.domain import PathMapping
 
 MAX_COMPONENT_BYTES = 255
+# Kept free at the end of a file name, so its subtitles ("<name>.pt-BR.forced.srt") and version labels
+# fit without being cut shorter than the video: a media server would no longer link them.
+NAME_RESERVE = 32
 
 # Characters that are illegal in Windows/SMB file names, mapped to readable substitutes.
 # ":" is handled separately (configurable, default " - ").
@@ -157,7 +160,8 @@ def sanitize_relative_path(path: str) -> str:
     """Sanitize a rendered relative path ("A/B/C.mkv") component by component.
 
     Drops empty components, rejects absolute paths and ".." traversal (raise ValueError),
-    trims each component to 255 bytes UTF-8 while preserving the extension.
+    trims each component to 255 bytes UTF-8 (the file name to :data:`NAME_RESERVE` less) while
+    preserving the extension.
 
     Both "/" and "\\" separate folders (format literals may use either). Each component is
     also cleaned like :func:`sanitize_component` (literal text in a format can contain ":"),
@@ -184,6 +188,7 @@ def sanitize_relative_path(path: str) -> str:
             parts.append(cleaned)
     if not parts:
         raise ValueError(f"path {text!r} is empty after sanitization")
+    parts[-1] = fit_component(parts[-1], reserve=NAME_RESERVE)
     return "/".join(parts)
 
 

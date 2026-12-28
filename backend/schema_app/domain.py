@@ -63,6 +63,18 @@ _SOURCE_RANK = {
 }
 
 
+def _resolution_score(label: str | None) -> int:
+    """1000 per step of ``_RESOLUTION_RANK``; labels between two steps ("540p") land between them."""
+    if not label:
+        return 0
+    if label in _RESOLUTION_RANK:
+        return _RESOLUTION_RANK[label] * 1000
+    digits = label.rstrip("pi")
+    height = int(digits) if digits.isdecimal() else 0
+    below = [rank for name, rank in _RESOLUTION_RANK.items() if int(name[:-1]) <= height]
+    return max(below) * 1000 + 500 if below else min(999, height * 1000 // 480)
+
+
 class QualityInfo(BaseModel):
     """Release/quality attributes recovered from a filename (or a media probe)."""
 
@@ -85,7 +97,7 @@ class QualityInfo(BaseModel):
 
         Resolution dominates, then remux, then source, then HDR / audio niceties.
         """
-        score = _RESOLUTION_RANK.get(self.resolution or "", 0) * 1000
+        score = _resolution_score(self.resolution)
         score += 500 if self.remux else 0
         score += _SOURCE_RANK.get(self.source or "", 0) * 50
         score += 30 if self.hdr else 0
@@ -109,6 +121,7 @@ class ParsedMedia(BaseModel):
     episodes: list[int] = Field(default_factory=list)  # seasonal numbers; >1 entry = multi-episode
     absolute: list[int] = Field(default_factory=list)  # absolute numbers (anime style)
     air_date: date | None = None  # daily shows ("2024.03.04")
+    ids: dict[str, str] = Field(default_factory=dict)  # database ids in the name: "[tmdbid-603]" -> {"tmdb": "603"}
     special: bool = False  # S00 / OVA / OAD / SP / "Special"
     special_title: str | None = None  # e.g. "Christmas Special" when no number is present
     episode_title: str | None = None  # text after the numbering ("S01E02 - Dia de los Dangerous")

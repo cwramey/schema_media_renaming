@@ -153,7 +153,7 @@ export function FileBrowser({
         />
         {!dirsOnly && videos.length > 0 && (
           <Button size="sm" variant="ghost" onClick={toggleVideos}>
-            {allVideosSelected ? 'Clear videos' : `Select ${videos.length} videos`}
+            {allVideosSelected ? 'Clear videos' : `Select ${videos.length} video${videos.length === 1 ? '' : 's'}`}
           </Button>
         )}
         {onPickDir && listing && (
@@ -170,7 +170,7 @@ export function FileBrowser({
             <EmptyState
               compact
               title="Outside the allowed roots"
-              description="Schema can only browse folders listed under Settings → General → Allowed roots."
+              description="Schema can only browse the folders listed in Settings under “Folders Schema is allowed to touch”."
               action={
                 <Button size="sm" onClick={() => go(undefined)}>
                   Back to roots
@@ -183,9 +183,9 @@ export function FileBrowser({
         ) : entries.length === 0 ? (
           <EmptyState
             compact
-            title={needle ? 'No matches' : listing?.roots.length === 0 ? 'No allowed roots yet' : 'Empty folder'}
+            title={needle ? 'No matches' : listing?.roots.length === 0 ? 'No folders allowed yet' : 'Empty folder'}
             description={
-              listing?.roots.length === 0 ? 'Add allowed roots in Settings → General to browse the server.' : undefined
+              listing?.roots.length === 0 ? 'Add one in Settings under “Folders Schema is allowed to touch” to browse the server.' : undefined
             }
           />
         ) : (

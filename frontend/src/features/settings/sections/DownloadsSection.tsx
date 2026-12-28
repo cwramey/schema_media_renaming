@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Eye, EyeOff, RefreshCw } from 'lucide-react';
-import { api } from '@/api/client';
+import { api, errorMessage } from '@/api/client';
 import { qk } from '@/api/keys';
 import { useApiKey, useRotateApiKey, useSettings } from '@/api/hooks';
 import type { ApiKeyOut, MediaKind } from '@/api/types';
 import { Button, ConfirmDialog, Input } from '@/components/ui';
 import { useCopy } from '@/lib/hooks';
+import { toast } from '@/lib/toast';
 import { useSaveSettings } from '../api';
 import { PairsEditor, Row, RowSkeleton, SectionError, Segmented, SettingsSection } from '../controls';
 import { KIND_PLURAL, MASKED_KEY, clientSnippet, keyFileContent, type DownloadClient } from '../mapping';
@@ -39,15 +40,12 @@ export function DownloadsSection() {
   /** The real key, fetched on demand even while it's hidden on screen. */
   const realKey = () => qc.fetchQuery({ queryKey: qk.apiKey, queryFn: () => api.get<ApiKeyOut>('/settings/api-key'), staleTime: Infinity });
 
-  const copySnippet = async () => {
-    const { api_key } = await realKey();
-    await copyCmd(clientSnippet(client, origin, api_key).code);
-  };
-
-  const copyKeyFile = async () => {
-    const { api_key } = await realKey();
-    await copyFile(keyFileContent(api_key));
-  };
+  const copyWithKey = (copy: (text: string) => Promise<void>, text: (key: string) => string) =>
+    realKey()
+      .then((k) => copy(text(k.api_key)))
+      .catch((e: unknown) => toast.error('Couldn’t copy the key', { description: errorMessage(e) }));
+  const copySnippet = () => copyWithKey(copyCmd, (key) => clientSnippet(client, origin, key).code);
+  const copyKeyFile = () => copyWithKey(copyFile, keyFileContent);
 
   const codeBlock = 'min-w-0 flex-1 basis-full whitespace-pre-wrap sm:basis-auto rounded-lg border border-ink-800 bg-ink-950 px-3.5 py-3 font-mono text-xs leading-relaxed text-ice-100/90 [overflow-wrap:anywhere]';
 
@@ -138,7 +136,7 @@ export function DownloadsSection() {
               variant="outline"
               className="h-10"
               leftIcon={copiedKey ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
-              onClick={() => void realKey().then((k) => copyKey(k.api_key))}
+              onClick={() => void copyWithKey(copyKey, (key) => key)}
             >
               {copiedKey ? 'Copied' : 'Copy'}
             </Button>

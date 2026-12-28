@@ -166,6 +166,11 @@ const routes: [string, RegExp, Handler][] = [
     const { items: _i, ...rest } = job();
     return rest;
   }],
+  ['POST', /^\/jobs\/1\/undo$/, () => {
+    items = items.map((i) => (i.status === 'done' ? { ...i, status: 'review' as const, final_path: null, warnings: ['undone'] } : i));
+    const { items: _i, ...rest } = job();
+    return rest;
+  }],
   ['POST', /^\/jobs\/1\/(cancel|rematch)$/, () => {
     const { items: _i, ...rest } = job();
     return rest;
@@ -241,6 +246,7 @@ const routes: [string, RegExp, Handler][] = [
     settings = structuredClone(o.body as typeof settings);
     return settings;
   }],
+  ['GET', /^\/settings\/trash$/, () => ({ files: 12, bytes: 48_318_382_080, oldest: new Date(Date.now() - 64 * 86_400_000).toISOString() })],
   ['GET', /^\/settings\/api-key$/, () => ({ api_key: 'sk_demo_3f9a1c7e2b8d4e6f' })],
   ['POST', /^\/settings\/api-key$/, () => ({ api_key: `sk_demo_${Math.random().toString(16).slice(2, 18)}` })],
   ['GET', /^\/providers$/, () => ({

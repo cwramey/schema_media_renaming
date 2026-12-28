@@ -124,6 +124,9 @@ def formats_validate(req: FormatValidateRequest) -> FormatValidateResponse:
             except Exception as exc:
                 samples.append(FormatSample(source=name, error=f"parse error: {exc}"))
                 continue
+            if parsed.absolute and not parsed.episodes:
+                # A match turns "Show - 15" into a season and episode. Without one, show season 1.
+                parsed = parsed.model_copy(update={"season": parsed.season or 1, "episodes": parsed.absolute})
             result = template.render_detailed(build_binding(parsed, None, None))
             errors = [issue.message for issue in result.issues if issue.severity == "error"]
             samples.append(FormatSample(source=name, output=result.path, error=errors[0] if errors else None))

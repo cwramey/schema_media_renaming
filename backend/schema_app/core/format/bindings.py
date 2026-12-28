@@ -729,11 +729,20 @@ def _e00(ctx: _Ctx) -> Any:
     return f"{first.episode:02d}-{last.episode:02d}"
 
 
-@_binding("sxe", "Episode", EPISODIC, "1x02", "str", "1x02 style (multi-episode: 1x02-03)")
+def _aired(ctx: _Ctx) -> str | None:
+    """"2024-03-04" for an episode known only by its air date (a daily show): what media servers
+    expect in place of the number."""
+    first = ctx.first if _require_episodic(ctx) else None
+    if first is None or first.episode is not None or first.absolute is not None or first.air_date is None:
+        return None
+    return first.air_date.isoformat()
+
+
+@_binding("sxe", "Episode", EPISODIC, "1x02", "str", "1x02 style (multi-episode: 1x02-03; no number: the air date)")
 def _sxe(ctx: _Ctx) -> Any:
     pair = _range(ctx)
     if not pair or pair[0].season is None:
-        return None
+        return _aired(ctx)
     first, last = pair
     head = f"{first.season}x{first.episode:02d}"
     if first is last or (first.season == last.season and first.episode == last.episode):
@@ -743,11 +752,12 @@ def _sxe(ctx: _Ctx) -> Any:
     return f"{head}-{last.season}x{last.episode:02d}"
 
 
-@_binding("s00e00", "Episode", EPISODIC, "S01E02", "str", "S01E02 style (multi-episode: S01E02-E03)")
+@_binding("s00e00", "Episode", EPISODIC, "S01E02", "str",
+          "S01E02 style (multi-episode: S01E02-E03; no number: the air date)")  # fmt: skip
 def _s00e00(ctx: _Ctx) -> Any:
     pair = _range(ctx)
     if not pair or pair[0].season is None:
-        return None
+        return _aired(ctx)
     first, last = pair
     head = f"S{first.season:02d}E{first.episode:02d}"
     if first is last or (first.season == last.season and first.episode == last.episode):

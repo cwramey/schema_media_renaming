@@ -71,7 +71,7 @@ def conflict(detail: str) -> ApiError:
 
 # ---------------------------------------------------------------------- state sets
 
-ACTIVE_JOB_STATUSES = frozenset({JobStatus.QUEUED, JobStatus.MATCHING, JobStatus.EXECUTING})
+ACTIVE_JOB_STATUSES = frozenset({JobStatus.QUEUED, JobStatus.MATCHING, JobStatus.EXECUTING, JobStatus.UNDOING})
 SETTLED_JOB_STATUSES = frozenset({JobStatus.REVIEW, JobStatus.READY, JobStatus.COMPLETED})
 TERMINAL_JOB_STATUSES = frozenset({JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED})
 RUNNABLE_ITEM_STATUSES = frozenset({ItemStatus.MATCHED, ItemStatus.APPROVED})

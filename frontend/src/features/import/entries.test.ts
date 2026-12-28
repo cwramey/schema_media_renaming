@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FsEntry } from '@/api/types';
-import { filterEntries, sortEntries } from './entries';
+import { filterEntries, sortEntries, withPasted } from './entries';
 
 const entry = (name: string, over: Partial<FsEntry> = {}): FsEntry => ({
   name,
@@ -43,5 +43,11 @@ describe('folder listing order and filter', () => {
     expect(filterEntries(sorted, '  SHOW ').map((e) => e.name)).toEqual(['show - e1.mkv', 'Show - E2.mkv', 'Show - E10.mkv']);
     expect(filterEntries(sorted, '')).toHaveLength(listing.length);
     expect(filterEntries(sorted, 'zzz')).toEqual([]);
+  });
+});
+
+describe('withPasted', () => {
+  it('adds each pasted path once, without quotes or blank lines', () => {
+    expect(withPasted(['/a'], '"/b c"\r\n\n  /a \n/b c\n')).toEqual(['/a', '/b c']);
   });
 });

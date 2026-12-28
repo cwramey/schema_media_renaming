@@ -6,6 +6,8 @@ from __future__ import annotations
 import pytest
 from format_helpers import render_sample, sample
 
+from schema_app.api.formats import formats_validate
+from schema_app.api_models import FormatValidateRequest
 from schema_app.core.format import (
     DEFAULT_FORMATS,
     PRESETS,
@@ -265,3 +267,11 @@ def test_slow_regex_is_reported_by_validate_quickly() -> None:
     assert time.perf_counter() - started < 0.5 * max(1, len(samples_for(MediaKind.MOVIE)))
     assert issues and all(i.severity == "warning" for i in issues)
     assert any("took longer than" in i.message for i in issues)
+
+
+def test_absolute_anime_number_previews_as_an_episode():
+    # The way it is named once a match has turned "Show - 15" into a season and episode.
+    out = formats_validate(FormatValidateRequest(
+        expression="{n}/{'Season ' + s.pad(2)}/{n} - {s00e00}", kind=MediaKind.ANIME,
+        samples=["[NeoSubs] Moonlit Harbor - 15 (1080p) [8F3A21C0].mkv"]))  # fmt: skip
+    assert out.samples[0].output == "Moonlit Harbor/Season 01/Moonlit Harbor - S01E15.mkv"

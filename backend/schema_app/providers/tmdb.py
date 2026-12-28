@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from itertools import zip_longest
 from typing import Any, ClassVar
 
 from schema_app.domain import (
@@ -36,6 +37,7 @@ IMAGE_BASE = "https://image.tmdb.org/t/p/w154"  # the UI shows 36x54 px thumbnai
 ANIMATION_GENRE = 16
 GROUP_ABSOLUTE = 2
 GROUP_DVD = 3
+_AND = re.compile(r"\band\b", re.IGNORECASE)
 _POSTER_PATH = re.compile(r"^/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)$")
 
 
@@ -73,6 +75,21 @@ class TmdbProvider(HttpProvider):
         merged = {"language": self.language, **(params or {})}
         return await self.http.get_json(path, params=merged, auth_params=auth_params, headers=headers, ttl=ttl)
 
+    async def _search(self, path: str, query: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        """Search results. TMDb takes "and" and "&" for different words, and file names can't be trusted
+        to have the right one ("Trial.and.Error" is "Trial & Error"), so an "and" is also searched as
+        "&"; the two lists are interleaved, best hits first."""
+        queries = [query]
+        if _AND.search(query):
+            queries.append(_AND.sub("&", query))
+        pages = await asyncio.gather(*(self._get(path, {**params, "query": q}) for q in queries))
+        found: dict[Any, dict[str, Any]] = {}
+        for row in zip_longest(*(p.get("results") or [] for p in pages)):
+            for r in row:
+                if r and r.get("id"):
+                    found.setdefault(r["id"], r)
+        return list(found.values())
+
     # ------------------------------------------------------------------ movies
 
     def _movie_from(self, r: dict[str, Any]) -> MovieInfo:
@@ -106,11 +123,10 @@ class TmdbProvider(HttpProvider):
         )
 
     async def search_movies(self, query: str, year: int | None = None) -> list[MovieInfo]:
-        params: dict[str, Any] = {"query": query, "include_adult": "false"}
+        params: dict[str, Any] = {"include_adult": "false"}
         if year:
             params["year"] = year
-        data = await self._get("search/movie", params)
-        return [self._movie_from(r) for r in data.get("results", []) if r.get("id")]
+        return [self._movie_from(r) for r in await self._search("search/movie", query, params)]
 
     async def get_movie(self, movie_id: str) -> MovieInfo:
         data = await self._get(
@@ -155,11 +171,10 @@ class TmdbProvider(HttpProvider):
         )
 
     async def search_series(self, query: str, year: int | None = None, *, anime: bool = False) -> list[SeriesInfo]:
-        params: dict[str, Any] = {"query": query, "include_adult": "false"}
+        params: dict[str, Any] = {"include_adult": "false"}
         if year:
             params["first_air_date_year"] = year
-        data = await self._get("search/tv", params)
-        return [self._series_from(r) for r in data.get("results", []) if r.get("id")]
+        return [self._series_from(r) for r in await self._search("search/tv", query, params)]
 
     async def _tv(self, series_id: str) -> dict[str, Any]:
         return await self._get(
@@ -254,6 +269,13 @@ class TmdbProvider(HttpProvider):
             return None
         data = await self._get(f"find/{value}", {"external_source": external}, ttl=TTL_DETAILS)
         results = data.get("tv_results") or []
+        return str(results[0]["id"]) if results else None
+
+    async def lookup_movie_id(self, source: str, value: str) -> str | None:
+        if source != "imdb" or not value:  # the only shared movie id TMDb can look up
+            return None
+        data = await self._get(f"find/{value}", {"external_source": "imdb_id"}, ttl=TTL_DETAILS)
+        results = data.get("movie_results") or []
         return str(results[0]["id"]) if results else None
 
 

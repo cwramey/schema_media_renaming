@@ -68,7 +68,7 @@ The legacy setup is the **jlesage/filebot** image: FileBot's Java Swing desktop 
 * Episodes are assigned one-to-one per batch inside `match_many` (§6.4). Leftovers go to **Review** instead of guessing.
 * Parser confidence plus matcher kind-fallback classify movie / series / anime. Ambiguous files go to **Review**, not to failure.
 * Every provider gets a per-host token bucket, and AniDB a ban latch (§6.2).
-* `upgrade` conflicts use `QualityInfo.rank()`. Identical files count as `same_file`. Displaced files are moved to trash, never deleted (§7.2).
+* `upgrade` conflicts use `QualityInfo.rank()`. Identical files count as `same_file`. Displaced files are moved to trash and deleted only after a time limit the user sets (§7.2).
 * Folder watching uses settle detection on size + mtime, partial-file filters and a rescan fallback for SMB/NFS (§7.3).
 * Native targeted refresh for each media server (§7.6).
 * No license gate; `test` mode is a first-class dry run.
@@ -201,18 +201,18 @@ Batches push one `job.items_changed` per saved chunk instead of one message per 
 
 ### 3.3 State machines
 
-**Job:** `queued → matching → (review | ready) → executing → completed | failed`, with `cancelled` reachable from any non-terminal state. When `auto_execute` is set, MATCHED items execute right after matching. Leftover REVIEW items keep the job in `review`, and the job completes once nothing is left pending.
+**Job:** `queued → matching → (review | ready) → executing → completed | failed`, with `cancelled` reachable from any non-terminal state. Undoing a whole job goes through `undoing` and back to `review` (or to the state the remaining files give it). When `auto_execute` is set, MATCHED items execute right after matching. Leftover REVIEW items keep the job in `review`, and the job completes once nothing is left pending.
 
 **Item:** `pending → matched | review | skipped`. Then `review → approved | skipped`, `matched/approved → executing → done | error`, and `done → (undo) → review`.
 
 **Item rules** (applied in order):
 1. Sample (`is_sample`) with `skip_samples`, or extra (`is_extra`) with `skip_extras` → `skipped` with a warning.
 2. CRC present and `verify_crc` → mismatch adds warning `crc_mismatch` and forces `review`.
-3. No best candidate, or `confidence < settings.min_confidence` → `review`.
+3. No best candidate, or `confidence < settings.min_confidence` → `review`. So does a confident match with a doubt a person should settle: `episode_title_mismatch`, `id_mismatch` (§6.3), `episode_unlisted` (§6.4), or an episodic match without any episode.
 4. Destination conflict under policy `skip` → `review` with warning `destination_exists`. Two items in one batch rendering to the same destination → multi-version suffix (§8.6), and `review` only if they still collide.
 5. Otherwise → `matched`.
 
-**Startup recovery:** jobs found in `matching` are re-queued in their lane. They resume from what was saved: items with `matched` set skip the match pass, and only the chunk that was in flight is looked up again. Items found in `executing` move to `review` with warning `interrupted`; the journal tells the user whether the file moved.
+**Startup recovery:** jobs found in `matching` are re-queued in their lane. They resume from what was saved: items with `matched` set skip the match pass, and only the chunk that was in flight is looked up again. Items found in `executing` move to `review` with warning `interrupted`; the journal tells the user whether the file moved. A job found in `undoing` stops there: files already put back stay back, and the rest can be undone again.
 
 ---
 
@@ -316,6 +316,7 @@ All routes live under `/api`. Bodies are the `api_models.py` types. Errors use t
 | POST | `/jobs/{id}/execute` · `/cancel` · `/rematch` | `ExecuteRequest` / – / – → `JobOut` | |
 | GET | `/items/{id}` | → `JobItemOut` | the full item: every stored candidate and the probe |
 | PATCH | `/items/{id}` | `ItemUpdate` → `JobItemOut` | re-renders the path when the candidate changes |
+| POST | `/jobs/{id}/undo` | → `JobOut` | puts back every file the job moved, newest first, in the background (`undoing`); `/cancel` stops after the current file; 409 when nothing can be undone or the job is busy |
 | POST | `/items/{id}/rematch` | `ItemRematch` → `JobItemOut` | manual hint (kind, provider, show, S/E/abs, order) |
 | POST | `/items/{id}/search` | `ItemSearch` → `Candidate[]` | |
 | POST | `/items/bulk` | `BulkItemAction` → `JobItemOut[]` | by `item_ids` (full items; slim above 500), or by `job_id` + `statuses`/`q` (slim items; `[]` when more than 1000 matched: the client refetches on `job.items_changed`) |
@@ -332,6 +333,7 @@ All routes live under `/api`. Bodies are the `api_models.py` types. Errors use t
 | PUT / DELETE | `/watch-folders/{id}` | | |
 | POST | `/watch-folders/{id}/scan` | → `JobOut` | process existing files now |
 | GET / PUT | `/settings` | `AppSettings` | secrets masked |
+| GET | `/settings/trash` | → `TrashOut` (`files`, `bytes`, `oldest`) | the replaced files in the trash now |
 | GET / POST | `/settings/api-key` | → `{"api_key"}` | reveal / rotate webhook key |
 | GET / PUT | `/providers` | `ProvidersIn` → `ProvidersOut` | |
 | POST | `/providers/{name}/test` | → `ProviderStatus` | |
@@ -473,11 +475,14 @@ A failed move whose item is still in `error` shows once, as the item.
 
 `MatchResult.confidence` = best score, minus a 0.10 ambiguity penalty when the runner-up is within 0.05.
 
+**IDs in names.** A TMDb, TVDB, IMDb or AniDB ID in the file name (or in the folder that names the same title) is looked up first. If the title found fits the name (similarity ≥ 0.60) and lists the episode, it is the match with confidence 1.0 and no search is made. Otherwise the search runs as usual; if it picks another title, the item gets `id_mismatch` and waits for review. A title typed in a manual rematch beats the ID.
+
 ### 6.4 TV, specials and anime logic
 
 * **Multi-episode:** `episodes=[2,3]` resolve to two `EpisodeInfo`. Bindings render `S01E02-E03` and join titles with `&`. Identical titles that differ only by `(1)`/`(2)` or `Part 1/2` collapse to `Title (1-2)`.
 * **Specials:** numbered (`S00E02`) map directly to season 0. Un-numbered specials (`special_title`, OVA) are matched by fuzzy title against season-0 episodes (threshold 0.80). A lone `OVA` with a single season-0 episode maps to it.
-* **Daily shows:** match by `air_date` across all episodes.
+* **Daily shows:** match by `air_date` across all episodes. If no provider lists that date, the show is still picked and the date takes the number's place (`The Late Hour - 2024-03-06 - Guest.mkv`), in the season of the closest listed episode within 45 days. These items carry `episode_unlisted` and always wait for review.
+* **Shows picked by hand:** when the picked show doesn't list the file's episode, the file's own numbers are used in the name.
 * **Absolute → seasonal:** (a) if the provider has absolute order (TVDB `absolute`, fixtures), map directly; (b) else compute absolute as the cumulative count over regular seasons in aired order; (c) for AniDB entries (one AniDB id per season/cour) use the Anime-Lists mapping (`defaulttvdbseason`, `episodeoffset`, explicit `mapping-list`) to translate to TVDB seasonal numbering. If an absolute number exceeds a single AniDB entry, walk Anime-Lists siblings that share the same TVDB id. The reverse (seasonal → absolute) fills `{absolute}`.
 * **Multi-version movies:** identical identity with different `QualityInfo` → same folder; filenames get a version suffix (§8.6). `UPGRADE` policy compares `QualityInfo.rank()`.
 * **Editions:** `edition` flows to bindings (`{edition}` and Plex `{edition-…}` tag in presets).
@@ -500,11 +505,11 @@ Windows-safe component sanitization everywhere (Schema runs on Linux but writes 
 
 ### 7.2 File operations and undo
 * **Modes:** `move` (same device: `os.replace`; cross-device: copy to `.<name>.schema-tmp` in the destination dir, fsync, verify size, rename, then delete source), `copy` (temp + verify + rename), `hardlink` (fails cleanly cross-device with a clear error), `symlink` (absolute target), `keeplink` (move, then symlink back to the original location), `test` (no-op validation).
-* **Conflicts:** `skip`, `overwrite`, `upgrade` (replace only when incoming rank > existing), `index` (` (1)`, ` (2)`…), `fail`. Case-only renames on case-insensitive filesystems go through an intermediate name. Same-file (hardlink or identical inode) counts as already done.
+* **Conflicts:** `skip`, `overwrite`, `upgrade` (replace only when incoming rank > existing), `index` (` (1)`, ` (2)`…; ` - Version 2` in a folder named after the file, which media servers group), `fail`. Case-only renames on case-insensitive filesystems go through an intermediate name. Same-file (hardlink or identical inode) counts as already done.
 * **Sidecars:** files with the same stem plus language/flag suffixes (`.en.srt`, `.eng.forced.ass`, `.idx/.sub` pairs, `.nfo`) follow the video and keep their suffixes.
 * **Folders renamed in place** (`move` only, `rename_folders_in_place`, on by default): when a movie already sits in its own folder, that folder is renamed (`/media/movies/Alien.1979` → `/media/movies/Alien (1979)`, one same-filesystem `rename`), then the file and its sidecars are renamed inside it; posters and extras stay with it. All of these must hold, otherwise it is a plain move: the old and new folder have the same parent; the source is the only video in its folder, sub-folders included (videos in extras folders such as `extras`, `featurettes`, `trailers`, `sample` don't count), so a collection is never renamed; no other item of the same job has its source in the folder (directly, whatever its status, or in a sub-folder unless skipped); nothing exists at the new folder name yet; the folder is not protected (below). If the rename itself fails, the file is moved instead. Previews (`JobItemOut.folder_rename`) and dry runs show it; undo renames the file back first, then the folder.
-* **Empty source folders** (`move` only, `remove_empty_source_folders`, on by default): after a plain move, the source folder is removed if it is now completely empty, then each empty parent, stopping at the first protected folder. Protected: allowed roots, library roots, the job's destination root, watch folders, path-mapping targets, every folder holding one of these, and share-level folders (direct children of a root that holds another root, e.g. `/media/downloads` beside `/media/movies` in `/media`). Removed folders are listed in `FileOpResult.removed_dirs`; undo recreates them.
-* **Safety:** source and destination must be inside `allowed_roots`. Free-space check before copy. Displaced files go to `<data_dir>/trash/<date>/…` (never hard-deleted by Schema). Every result carries the information needed to undo it.
+* **Empty source folders** (`move` only, `remove_empty_source_folders`, on by default): after a plain move, the source folder is removed if it is now completely empty, then each empty parent, stopping at the first protected folder. Protected: allowed roots, library roots, the job's destination root, watch folders, path-mapping targets, every folder holding one of these, and share-level folders (direct children of a root that holds another root, e.g. `/media/downloads` beside `/media/movies` in `/media`). Removed folders are listed in `FileOpResult.removed_dirs`; undo recreates them. Undo follows the same rule on the other side: library folders it leaves empty are removed, up to the library root.
+* **Safety:** source and destination must be inside `allowed_roots`. Free-space check before copy. Displaced files go to `<data_dir>/trash/<date>/…`, or `.schema-trash/<date>/…` on the media's own disk. They are deleted only when `delete_replaced_after_days` is set: an hourly task (`services/trash.py`) deletes exactly the files listed in manifests older than that, without following links. Every result carries the information needed to undo it.
 * **Undo:** reverse the move or remove the copy/link, then restore displaced files from trash. Refused if the destination's size/mtime changed since.
 
 ### 7.3 Watcher
@@ -590,7 +595,7 @@ FileBot names unless marked *(Schema)*.
 | Group | Bindings |
 |---|---|
 | Naming | `n` (series/movie name), `y`, `ny` ("Name (Year)"), `primaryTitle`, `alias` (list), `az` (sort initial), `decade` |
-| Episode | `s` `e` `es` `sxe` `s00e00` `s00` `e00` `absolute` `t` `d`/`airdate` (date) `startdate` `special` (bool) `episode` (object: `.season .episode .absolute .title .special .airdate`) `regular` |
+| Episode | `s` `e` `es` `sxe` `s00e00` `s00` `e00` `absolute` `t` `d`/`airdate` (date) `startdate` `special` (bool) `episode` (object: `.season .episode .absolute .title .special .airdate`) `regular`. `sxe` and `s00e00` give the air date (`2024-03-06`) for an episode without a number |
 | Movie | `collection` `pi` (part index) `pc` (part count) |
 | Info | `type` ("Movie"/"Episode") `anime` (bool) `genre` `genres` `language` `country` `runtime` `certification` `rating` `info` (object: `.network .status .overview`) |
 | IDs | `id` `tmdbid` `tvdbid` `imdbid` `anidbid` *(Schema)* `provider` *(Schema)* |

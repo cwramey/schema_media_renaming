@@ -85,7 +85,7 @@ def _fake_paths(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch)
 SETUP_TOKEN = "test-setup-code"
 ADMIN = {"username": "admin", "password": "correct-horse-battery", "setup_token": SETUP_TOKEN}
 CLIENT_HEADERS = {"X-Schema-Client": "pytest"}
-RUNNING = {"queued", "matching", "executing"}
+RUNNING = {"queued", "matching", "executing", "undoing"}
 
 
 def fake_parse_webhook(source, payload, *, category_kinds, path_mappings):

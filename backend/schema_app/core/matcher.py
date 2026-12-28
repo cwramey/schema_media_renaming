@@ -32,6 +32,7 @@ from typing import Any
 
 from schema_app.core.normalize import normalize_title, title_key
 from schema_app.core.scoring import (
+    AMBIGUITY_PENALTY,
     AMBIGUITY_WINDOW,
     CANDIDATE_CUTOFF,
     EPISODE_TITLE_AGREE,
@@ -88,6 +89,10 @@ FOLDER_MIN_SIBLINGS = 2  # confident siblings needed before the folder's show co
 TIER_EXACT, TIER_ABSOLUTE, TIER_DERIVED, TIER_TITLE = 0, 1, 2, 3
 ID_TYPES = ("tvdb", "tmdb", "imdb", "anidb", "tvmaze", "trakt", "fixtures")
 MISMATCH = "episode_title_mismatch"
+ID_MISMATCH = "id_mismatch"  # the name carries the id of another title than the one it matched
+UNLISTED = "episode_unlisted"  # named by the air date in the filename: the provider doesn't list it (yet)
+SEASON_RUN_DAYS = 45  # an unlisted date this close to a listed episode belongs to that episode's season
+ID_TITLE_MIN = 0.60  # an id in the name is trusted when its title is at least this close to the name
 
 Info = MovieInfo | SeriesInfo
 
@@ -111,6 +116,7 @@ class _Query:
     order: EpisodeOrder
     provider: str | None = None
     episode_title: str | None = None  # from the filename; checks (or replaces) the numbering
+    picked: bool = False  # a person chose the show
 
     @property
     def numbered(self) -> bool:
@@ -129,6 +135,7 @@ class _Resolution:
     ident: tuple | None = None
     season_count: int | None = None
     part: int | None = None  # "Part 2" of a release that splits this one provider episode
+    near_season: int | None = None  # air date not listed: the season that was running then
 
     @property
     def mismatch(self) -> bool:
@@ -230,11 +237,15 @@ def _identity(family: str, provider: str, info: Info) -> frozenset[tuple[str, st
     return frozenset(keys)
 
 
-def _ep_keys(scored: _Scored) -> list[tuple[str, str, int | None, int | None, int | None]]:
+def _number(e: EpisodeInfo) -> int | date | None:
+    return e.episode if e.episode is not None else e.air_date
+
+
+def _ep_keys(scored: _Scored) -> list[tuple[str, str, int | None, int | date | None, int | None]]:
     # The part is in the key: "Part 1" and "Part 2" of one provider episode don't compete.
     res = scored.resolution
     assert res is not None
-    return [(e.series_ref.provider, e.series_ref.id, e.season, e.episode, res.part) for e in res.episodes]
+    return [(e.series_ref.provider, e.series_ref.id, e.season, _number(e), res.part) for e in res.episodes]
 
 
 def _folder(parsed: ParsedMedia) -> str:
@@ -329,7 +340,9 @@ class Matcher:
 
         Raises ``ProviderError`` (or a subclass) when the provider is unknown or fails."""
         q = self._query(parsed, hint, kind_override=kind if kind != MediaKind.UNKNOWN else None)
+        q.picked = True
         scored = await self._resolve_ref(_Session(), q, ref)
+        self._use_file_numbers(q, scored)
         scored.candidate.reasons.append("manual pick")
         return scored.candidate
 
@@ -411,13 +424,80 @@ class Matcher:
         result = MatchResult()
         if hint is not None and hint.ref is not None:
             return await self._match_ref(session, q, hint.ref, result)
+        known: _Scored | None = None
+        if q.parsed.ids and not (hint is not None and (hint.query or hint.title)):  # a typed title wins
+            known = await self._match_id(session, q, result)
+            if known is not None and known.candidate.score >= 1.0:
+                return self._finish(q, [known], result)
         if not q.titles:
             result.warnings.append("no_title")
             return result, None
-        pool: list[_Scored] = []
+        pool: list[_Scored] = [known] if known is not None else []
         for kind in self._search_kinds(q):
             pool.extend(await self._walk_chain(session, q, kind, result))
-        return self._finish(q, self._dedupe(pool), result)
+        result, top = self._finish(q, self._dedupe(pool), result)
+        if known is not None and top is not None and not known.keys & top.keys:
+            result.warnings.append(ID_MISMATCH)
+        return result, top
+
+    async def _match_id(self, session: _Session, q: _Query, result: MatchResult) -> _Scored | None:
+        """The title whose database id is in the name ("Heat (1995) [tmdbid-949]"), without a search.
+
+        It scores 1.0 when its title fits the name and the episode exists. Otherwise it keeps its
+        normal score and the search goes on: the id may be a typo, or belong to the TV show with the
+        same number as this movie."""
+        ids, kinds = q.parsed.ids, self._search_kinds(q)
+        if "anidb" in ids and not q.forced_kind and q.numbered and q.kind != MediaKind.ANIME:
+            kinds = [MediaKind.ANIME, *kinds]
+        other: _Scored | None = None
+        for kind in kinds:
+            providers = self._providers(q, kind, result)
+            for p in sorted(providers, key=lambda p: p.name not in ids):  # the database it names first
+                try:
+                    scored = await self._build_id(session, p, q, kind)
+                except ProviderError as exc:
+                    if not isinstance(exc, (ProviderNotFound, ProviderNotConfigured)):
+                        result.provider_errors.setdefault(p.name, str(exc))
+                        self.registry.record_error(p.name, exc)
+                    continue
+                if scored is None:
+                    continue
+                if p.name not in result.providers_tried:
+                    result.providers_tried.append(p.name)
+                if q.titles and scored.score_args["title_sim"] < ID_TITLE_MIN:
+                    other = other or scored
+                    continue
+                check = scored.resolution.check if scored.resolution else None
+                if check is not None and check.found is False:
+                    await self._episode_fallback(session, q, scored, providers, result)
+                note = "database ID in the name"
+                scored.extra_reasons.append(note)
+                scored.candidate.reasons.append(note)
+                if self._resolved(scored, q):
+                    scored.candidate.score = 1.0
+                return scored
+        return other
+
+    async def _build_id(self, session: _Session, p: MetadataProvider, q: _Query, kind: MediaKind) -> _Scored | None:
+        movie = kind == MediaKind.MOVIE
+        own = q.parsed.ids.get(p.name)
+        lookup = getattr(p, "lookup_movie_id" if movie else "lookup_series_id", None)
+        if own is None and lookup is not None:
+            for source, value in q.parsed.ids.items():
+                own = await session.call(("lookup", p.name, "movie" if movie else "series", source, value),
+                                         lambda s=source, v=value: lookup(s, v))
+                if own:
+                    break
+        if not own:
+            return None
+        ref = str(own)
+        info: Info
+        if movie:
+            info = await session.call(("movie", p.name, ref), lambda: p.get_movie(ref))
+        else:
+            info = await session.call(("series", p.name, ref), lambda: p.get_series(ref))
+        info = info.model_copy(update={"ids": dict(info.ids)})  # merging candidates adds ids to it
+        return await self._build(session, p, q, kind, info, details=False)
 
     def _finish(self, q: _Query, pool: list[_Scored], result: MatchResult) -> tuple[MatchResult, _Scored | None]:
         pool = pool[:MAX_CANDIDATES]
@@ -427,16 +507,43 @@ class Matcher:
             return result, None
         top = pool[0]
         confidence, ambiguous = confidence_from([s.candidate.score for s in pool])
+        if q.air_date and self._use_file_numbers(q, top):
+            result.warnings.append(UNLISTED)
+            result.candidates.sort(key=lambda c: c.score, reverse=True)
+            confidence = top.candidate.score - (AMBIGUITY_PENALTY if ambiguous else 0.0)
         if ambiguous:
             result.warnings.append("ambiguous_match")
             top.candidate.reasons.append(f"runner-up within {AMBIGUITY_WINDOW:.2f}")
-        result.confidence = confidence
+        result.confidence = max(0.0, confidence)
         if self._resolved(top, q):
             result.best = top.candidate
             self._flag_mismatch(result, top)
             return result, top
         result.warnings.append("episode_not_found")
         return result, None
+
+    @staticmethod
+    def _use_file_numbers(q: _Query, scored: _Scored) -> bool:
+        """The right show, but it doesn't list this episode (a daily show's newest one usually isn't
+        yet): fall back to the air date, or for a show a person picked the numbers, in the filename."""
+        series, res = scored.candidate.series, scored.resolution
+        if series is None or res is None or res.check is None or res.check.found is not False:
+            return False
+        if scored.score_args["title_sim"] < CANDIDATE_CUTOFF and not q.picked:
+            return False
+        if q.air_date:
+            episodes = [EpisodeInfo(series_ref=series.ref, season=res.near_season, air_date=q.air_date,
+                                    title=q.episode_title)]  # fmt: skip
+        elif q.season is not None and q.episodes:
+            episodes = [EpisodeInfo(series_ref=series.ref, season=q.season, episode=n) for n in q.episodes]
+            if len(episodes) == 1:
+                episodes[0].title = q.episode_title
+        else:
+            return False
+        res.episodes = episodes
+        res.check = EpisodeCheck(True, res.check.label, unlisted=True)
+        scored.rescore(res.check, episodes)
+        return True
 
     @staticmethod
     def _flag_mismatch(result: MatchResult, scored: _Scored) -> None:
@@ -460,6 +567,8 @@ class Matcher:
             result.provider_errors[ref.provider] = str(exc)
             result.warnings.append("manual_pick_failed")
             return result, None
+        q.picked = True
+        self._use_file_numbers(q, scored)
         scored.candidate.reasons.append("manual pick")
         result.candidates = [scored.candidate]
         if self._resolved(scored, q):
@@ -837,7 +946,9 @@ class Matcher:
             if hits:
                 hits.sort(key=lambda e: (e.season == 0, e.season or 0, e.episode or 0))
                 return _Resolution(hits[:1], EpisodeCheck(True, f"{label} → {_fmt_eps(hits[:1])}"), TIER_EXACT, ident)
-            return _Resolution([], EpisodeCheck(False, label), TIER_EXACT, ident)
+            near = min((e for e in regular if e.air_date), key=lambda e: abs((e.air_date - q.air_date).days), default=None)
+            running = near is not None and abs((near.air_date - q.air_date).days) <= SEASON_RUN_DAYS
+            return _Resolution([], EpisodeCheck(False, label), TIER_EXACT, ident, near_season=near.season if running else None)
 
         nums_se, nums_abs = list(q.episodes), list(q.absolute)
         if q.order == EpisodeOrder.ABSOLUTE and nums_se and not nums_abs:
@@ -974,7 +1085,10 @@ class Matcher:
         if not title or res.check is None or not res.check.found or len(res.episodes) != 1:
             return res
         current = res.episodes[0]
-        if not checkable_episode_title(title) or not checkable_episode_title(current.title):
+        if not checkable_episode_title(title):
+            return res
+        if not checkable_episode_title(current.title):
+            res.check.title_unchecked = True
             return res
         if episode_title_similarity(title, current.title) >= EPISODE_TITLE_AGREE:
             res.part = self._part(title, current.title)
@@ -1005,7 +1119,7 @@ class Matcher:
                     if not value:
                         continue
                     try:
-                        sid = await session.call(("lookup", p2.name, src, value),
+                        sid = await session.call(("lookup", p2.name, "series", src, value),
                                                  lambda lk=lookup, s=src, v=value: lk(s, v))
                     except ProviderError:
                         sid = None

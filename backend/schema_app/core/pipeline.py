@@ -32,8 +32,9 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from sqlalchemy import Text, func, insert, select, type_coerce, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -77,6 +78,7 @@ from schema_app.domain import (
     ProbeInfo,
     ProviderRef,
     ProviderStatus,
+    QualityInfo,
     RenameMode,
     WatchFolderSpec,
 )
@@ -93,6 +95,7 @@ from schema_app.services import fileops, hashing, mediaservers
 from schema_app.services import paths as paths_mod
 from schema_app.services import probe as probe_mod
 from schema_app.services import release as release_mod
+from schema_app.services import trash as trash_mod
 from schema_app.services import watcher as watcher_mod
 from schema_app.services.events import EventBus
 from schema_app.services.jobs import (
@@ -147,6 +150,7 @@ _EXISTING_POLICY_WARNING = {
 PROBE_CONCURRENCY = 3  # parallel mediainfo/ffprobe processes per job
 FILE_WORKERS = PROBE_CONCURRENCY + 2  # long file work (probes, a CRC read, a file operation) gets its own threads
 PROGRESS_INTERVAL = 1.0  # seconds between job progress updates while executing
+UNDOABLE = ("done", "undo_failed")  # operation statuses that can be undone
 SHUTDOWN_GRACE = 15.0
 HOUSEKEEPING_INTERVAL = 3600.0  # seconds between PRAGMA optimize runs
 CHANGED_IDS_MAX = 1000  # job.items_changed lists at most this many ids; above it the client refetches the job
@@ -174,7 +178,9 @@ _DRY_RUN_STALE = ("dry_run", "destination_exists", "already_in_place")
 _DRY_RUN_ERROR = "Dry run: "
 _SOURCE_MISSING = "source_missing"  # the file was moved or deleted between the scan and the rename
 # Matcher warnings that always need a person, however confident the score (never auto-run).
-_REVIEW_WARNINGS = ("episode_title_mismatch",)
+_REVIEW_WARNINGS = ("episode_title_mismatch", "episode_unlisted", "id_mismatch")
+# Matcher warnings about its own choice: gone once a person picks the match.
+_CHOICE_WARNINGS = {*_REVIEW_WARNINGS, "episode_not_found", "ambiguous_match", "episode_conflict"}
 
 
 def _strip_recomputed(warnings: list[str]) -> list[str]:
@@ -249,6 +255,11 @@ class JobInfo:
 MatchKey = tuple[str, tuple[tuple[Any, ...], ...], int | None]  # (candidate id, its episodes, its part)
 
 
+def _episode_key(season: Any, episode: Any, absolute: Any, air_date: Any) -> tuple[Any, ...]:
+    """What tells two episodes of a show apart: the air date (as text) when there is no number."""
+    return season, episode, str(air_date) if episode is None and absolute is None and air_date else absolute
+
+
 @dataclass(slots=True)
 class Work:
     """In-memory state of one item while the pipeline works on it.
@@ -311,7 +322,7 @@ class Work:
         """What the batch context compares: the selected candidate's id, its (season, episode,
         absolute) episodes and its part. A light work decodes its slim candidate on first use."""
         if self.best is not None:
-            episodes = tuple((e.season, e.episode, e.absolute) for e in self.best.episodes)
+            episodes = tuple(_episode_key(e.season, e.episode, e.absolute, e.air_date) for e in self.best.episodes)
             return self.best.id, episodes, self.best.part
         if not self.light or not self.selected_id:
             return None
@@ -324,7 +335,8 @@ class Work:
                 self.cached_key = None
             else:
                 keys = chosen.get("episode_keys") or [
-                    [e.get("season"), e.get("episode"), e.get("absolute")] for e in chosen.get("episodes") or []
+                    _episode_key(e.get("season"), e.get("episode"), e.get("absolute"), e.get("air_date"))
+                    for e in chosen.get("episodes") or []
                 ]
                 self.cached_key = (self.selected_id, tuple(tuple(k) for k in keys), chosen.get("part"))
         return self.cached_key
@@ -445,6 +457,13 @@ class ExecOutcome:
 
 def _norm_key(path: str) -> str:
     return os.path.normcase(os.path.normpath(path)).casefold()
+
+
+def _slot_key(path: str) -> str:
+    """``_norm_key`` of a destination without its video extension: "Show - S01E01.avi" and ".mkv" are
+    the same episode to a media server."""
+    stem, ext = os.path.splitext(path)
+    return _norm_key(stem if ext.lower().lstrip(".") in fileops.VIDEO_EXTENSIONS else path)
 
 
 def _norm_case(path: str) -> str:
@@ -819,7 +838,7 @@ class MediaRefresher:
 # --------------------------------------------------------------------------- pipeline
 
 
-ExecEntry = tuple[int, list[int] | None, RenameMode | None]
+ExecEntry = tuple[int, list[int] | None, RenameMode | Literal["undo"] | None]  # "undo": the ids are operations
 ProgressFn = Callable[[float], Any]  # async: fraction (0..1) of the current step
 
 # Narrow columns of a sibling item (``Work.light``): enough for collisions, di/dc/pc and shared folders.
@@ -852,6 +871,7 @@ class Pipeline:
         self._files: ThreadPoolExecutor | None = None
         self._cancel: set[int] = set()
         self._busy: set[int] = set()
+        self._undoing: set[int] = set()  # operations with an undo in flight
         self._stopping = False
 
     # ------------------------------------------------------------------ lifecycle
@@ -903,7 +923,8 @@ class Pipeline:
                 item.status = ItemStatus.REVIEW.value
                 add_warning(item, "interrupted")
                 recovered_items += 1
-            for job in session.scalars(select(Job).where(Job.status == JobStatus.EXECUTING.value)):
+            running = (JobStatus.EXECUTING.value, JobStatus.UNDOING.value)
+            for job in session.scalars(select(Job).where(Job.status.in_(running))):
                 job.status = JobStatus.REVIEW.value
                 settle_job(session, job)
             for job in session.scalars(select(Job).where(Job.status == JobStatus.MATCHING.value)):
@@ -1748,7 +1769,7 @@ class Pipeline:
                 if w.item_id in targets and w.status == ItemStatus.SKIPPED:
                     continue
                 if w.proposed_path:
-                    grouped[_norm_key(w.proposed_path)].append(w)
+                    grouped[_slot_key(w.proposed_path)].append(w)
             return grouped
 
         for members in groups().values():
@@ -1855,6 +1876,10 @@ class Pipeline:
         elif work.confidence < settings.min_confidence and not work.manual:
             work.warn("low_confidence")
             review = True
+        if work.best is not None and work.best.kind != MediaKind.MOVIE and not work.best.episodes \
+                and not work.path_overridden:  # fmt: skip
+            work.warn("episode_not_found")  # a picked show, but no number for the name
+            review = True
         if not work.manual and any(w in _REVIEW_WARNINGS for w in work.warnings):
             review = True
         if work.best is not None and not work.proposed_path:
@@ -1897,10 +1922,11 @@ class Pipeline:
                     raise conflict("job is cancelled; rematch it first")
                 query = select(JobItem.id).where(
                     JobItem.job_id == job_id, JobItem.status.in_([s.value for s in RUNNABLE_ITEM_STATUSES])
-                )
-                if req.item_ids:
-                    query = query.where(JobItem.id.in_(req.item_ids))
-                if not session.scalars(query).first():
+                ).limit(1)
+                ids = req.item_ids or []  # in chunks: SQLite caps the bound parameters of one statement
+                chunks = [ids[at : at + KNOWN_PATH_CHUNK] for at in range(0, len(ids), KNOWN_PATH_CHUNK)]
+                queries = [query.where(JobItem.id.in_(chunk)) for chunk in chunks] or [query]
+                if all(session.scalar(q) is None for q in queries):
                     raise conflict("nothing to execute: no matched or approved items")
 
         await asyncio.to_thread(check)
@@ -1925,6 +1951,7 @@ class Pipeline:
                     ids = list(session.scalars(query))
                 job.status = JobStatus.EXECUTING.value
                 job.progress = 0.0
+                job.error = None
                 job.finished_at = None
                 job.updated_at = utcnow()
                 session.flush()
@@ -1961,11 +1988,14 @@ class Pipeline:
         job_id, ids, mode = entry
         self._busy.add(job_id)
         try:
-            await self._run_execute(job_id, ids or [], mode)
+            if mode == "undo":
+                await self._run_undo(job_id, ids or [])
+            else:
+                await self._run_execute(job_id, ids or [], mode)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            log.exception("executing job %s failed", job_id)
+            log.exception("%s job %s failed", "undoing" if mode == "undo" else "executing", job_id)
             await asyncio.to_thread(self._fail_job, job_id, f"internal error: {exc}")
         finally:
             self._busy.discard(job_id)
@@ -2133,7 +2163,7 @@ class Pipeline:
                 continue
             contents = release_mod.inspect(
                 folder, video_extensions=videos, busy_patterns=settings.ignore_patterns,
-                subdir_ok=lambda sub, release=folder.name: release_mod.names_match(release, sub),
+                subdir_ok=lambda sub, release=folder.name: release_mod.part_of_release(release, sub),
             )  # fmt: skip
             reason = self._release_still_needed(contents)
             if reason:
@@ -2207,28 +2237,36 @@ class Pipeline:
             session.flush()
             return item_out(item, slim=True), prior
 
-    def _existing_rank(self, destination: str) -> int | None:
-        """Quality of the file already at the destination, or None when it can't be told.
+    def _upgrade_ranks(self, source: str, incoming: QualityInfo, destination: str) -> tuple[int | None, int | None]:
+        """Quality of the incoming file and of the one already at ``destination``, on equal terms; None
+        where it can't be told (the upgrade policy then skips instead of guessing).
 
-        Files Schema named itself usually carry no quality tags ("The Matrix (1999).mkv"), which used
-        to rank 0, so any incoming 720p "upgraded" an existing 2160p. Without a resolution in the
-        name, the file is probed; if that is impossible the upgrade policy skips instead of guessing.
+        Files Schema named itself usually carry no quality tags ("The Matrix (1999).mkv"). Ranking such
+        a file by its name alone made everything an upgrade: any 720p over an existing 2160p, a tagged
+        1080p WEBRip over an untagged 1080p remux. So unless both names say how they were ripped, only
+        what the two files themselves show counts (:meth:`_measured_rank`), then their size.
         """
         if not os.path.exists(destination):
-            return None
+            return incoming.rank(), None
         try:
-            quality = parser_mod.parse(destination).quality
-            if not quality.resolution:
-                info = probe_mod.probe(destination) if probe_mod.available() else None
-                resolution = _vf_from_dims(info.width, info.height) if info is not None else None
-                if not resolution:
-                    return None
-                quality = quality.model_copy(
-                    update={"resolution": resolution, "bit_depth": info.bit_depth or quality.bit_depth}
-                )
-            return quality.rank()
+            existing = parser_mod.parse(destination).quality
+            if all(q.resolution and (q.source or q.remux) for q in (incoming, existing)):
+                return incoming.rank(), existing.rank()
+            return self._measured_rank(source, incoming), self._measured_rank(destination, existing)
         except Exception:
+            log.exception("could not compare %s with %s", source, destination)
+            return None, None
+
+    @staticmethod
+    def _measured_rank(path: str, named: QualityInfo) -> int | None:
+        """Rank from the picture alone (resolution, HDR, bit depth): the probe, else the name."""
+        info = probe_mod.probe(path) if probe_mod.available() else None
+        resolution = named.resolution or (_vf_from_dims(info.width, info.height) if info is not None else None)
+        if not resolution:
             return None
+        if info is None:
+            return QualityInfo(resolution=resolution).rank()
+        return QualityInfo(resolution=resolution, hdr=info.hdr, bit_depth=info.bit_depth).rank()
 
     def _execute_item_sync(self, job: JobInfo, item_id: int, mode: RenameMode, settings: AppSettings,
                            prior: ItemStatus = ItemStatus.APPROVED,
@@ -2248,18 +2286,17 @@ class Pipeline:
             result = FileOpResult(ok=False, mode=mode, source=source, destination="", error="no destination path")
         else:
             try:
-                existing = (
-                    self._existing_rank(fileops.existing_destination(destination) or destination)
-                    if settings.conflict_policy == ConflictPolicy.UPGRADE
-                    else None
-                )
+                incoming, existing = parsed.quality.rank(), None
+                if settings.conflict_policy == ConflictPolicy.UPGRADE:
+                    occupant = fileops.existing_destination(destination) or destination
+                    incoming, existing = self._upgrade_ranks(source, parsed.quality, occupant)
                 plan = fileops.plan_operation(
                     source,
                     destination,
                     mode,
                     settings.conflict_policy,
                     sidecar_extensions=settings.sidecar_extensions if settings.move_sidecars else None,
-                    incoming_rank=parsed.quality.rank(),
+                    incoming_rank=incoming,
                     existing_rank=existing,
                     rename_folder=folders.renames(source),
                     remove_empty_dirs=folders.remove_empty,
@@ -2372,7 +2409,7 @@ class Pipeline:
                 status = JobStatus(job.status)
                 if status in {JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED}:
                     raise conflict(f"job is already {status.value}")
-                running = status in {JobStatus.MATCHING, JobStatus.EXECUTING}
+                running = status in {JobStatus.MATCHING, JobStatus.EXECUTING, JobStatus.UNDOING}
                 if not running:
                     job.status = JobStatus.CANCELLED.value
                     job.finished_at = utcnow()
@@ -2384,6 +2421,8 @@ class Pipeline:
         if not running and job_id not in self._busy:
             self._cancel.discard(job_id)
         self._publish_job(out)
+        if out.status == JobStatus.UNDOING:
+            return out  # stops after the current file; the run logs how far it got
         await self.bus.alog("info", "job", f"Job #{job_id} cancelled", job_id=job_id)
         return out
 
@@ -2431,8 +2470,8 @@ class Pipeline:
         def run() -> None:
             with self.db.session() as session:
                 job = get_job(session, job_id)
-                if job.status == JobStatus.EXECUTING.value:
-                    raise conflict("job is executing; cancel it first")
+                if job.status in {JobStatus.EXECUTING.value, JobStatus.UNDOING.value}:
+                    raise conflict(f"job is {job.status}; cancel it first")
                 session.delete(job)
 
         self._cancel.add(job_id)
@@ -2474,7 +2513,7 @@ class Pipeline:
             await asyncio.to_thread(self._hydrate, context, {work.best.id})
         await asyncio.to_thread(self._render_batch, job, [work], settings, expressions, context)
         await asyncio.to_thread(self._plan_all, job, [work], settings, context)
-        if before is None or work.proposed_path is None or _norm_key(_strip_version(work.proposed_path)) == _norm_key(before):
+        if before is None or work.proposed_path is None or _slot_key(_strip_version(work.proposed_path)) == _slot_key(before):
             return []
         found = self._unsuffix_siblings(work, before, context)
         if not found:
@@ -2494,14 +2533,14 @@ class Pipeline:
     @staticmethod
     def _unsuffix_siblings(work: Work, base: str, context: list[Work]) -> list[Work]:
         live = [w for w in context if w.status not in {ItemStatus.SKIPPED, ItemStatus.DONE} and w.proposed_path]
-        claims = Counter(_norm_key(_strip_version(w.proposed_path or "")) for w in live)
-        key = _norm_key(base)
+        claims = Counter(_slot_key(_strip_version(w.proposed_path or "")) for w in live)
+        key = _slot_key(base)
         freed: list[Work] = []
         for w in live:
             if w.item_id == work.item_id or w.path_overridden or w.status == ItemStatus.EXECUTING:
                 continue
             plain = _strip_version(w.proposed_path or "")
-            if plain == w.proposed_path or _norm_key(plain) != key or claims[key] != 1:
+            if plain == w.proposed_path or _slot_key(plain) != key or claims[key] != 1:
                 continue
             _unsuffix(w)
             freed.append(w)
@@ -2527,6 +2566,7 @@ class Pipeline:
             work.best = chosen
             work.confidence = max(work.confidence, chosen.score)
             work.manual = True
+            work.warnings = [w for w in work.warnings if w not in _CHOICE_WARNINGS]
             if update.proposed_path is None:
                 work.path_overridden = False
             changed = True
@@ -2755,24 +2795,132 @@ class Pipeline:
 
     # ------------------------------------------------------------------ undo
 
-    async def undo_operation(self, op_id: int) -> OperationOut:
-        def load() -> tuple[FileOpResult, int | None, int | None]:
+    async def undo_operation(self, op_id: int, *, in_job: bool = False) -> OperationOut:
+        """Put one operation's files back. ``in_job``: as a part of :meth:`undo_job`, which then reports
+        for the whole job (one job update, log line and media server refresh, not one per file)."""
+        # A second request (double click, two tabs) would find the file already moved back and record
+        # "undo failed" over the first one's success.
+        if op_id in self._undoing:
+            raise conflict("this operation is already being undone")
+        self._undoing.add(op_id)
+        try:
+            return await self._undo_operation(op_id, in_job)
+        finally:
+            self._undoing.discard(op_id)
+
+    async def undo_job(self, job_id: int) -> JobOut:
+        """Queue the undo of everything the job renamed. It runs on the execute worker, so it never
+        works on files at the same time as a rename."""
+        def mark() -> tuple[list[int], JobOut]:
+            with self.db.session() as session:
+                job = self._check_idle_job(session, job_id)
+                # Newest first: a later rename may have moved the folder of an earlier one.
+                ids = list(session.scalars(
+                    select(Operation.id).where(Operation.job_id == job_id, Operation.mode != RenameMode.TEST.value,
+                                               Operation.status.in_(UNDOABLE), Operation.result.is_not(None))
+                    .order_by(Operation.id.desc())
+                ))  # fmt: skip
+                if not ids:
+                    raise conflict("nothing to undo: this job has no renamed files")
+                job.status = JobStatus.UNDOING.value
+                job.progress = 0.0
+                job.error = None
+                job.finished_at = None
+                job.updated_at = utcnow()
+                session.flush()
+                return ids, load_job_out(session, job_id)
+
+        if job_id in self._busy:  # two requests at once must not both pass the check below
+            raise conflict("job is busy; wait for it to finish")
+        self._busy.add(job_id)
+        try:
+            ids, out = await asyncio.to_thread(mark)
+        except BaseException:
+            self._busy.discard(job_id)
+            raise
+        self._cancel.discard(job_id)
+        self._publish_job(out)
+        assert self._exec_queue is not None and self._exec_wake is not None
+        self._exec_queue.put_nowait((job_id, ids, "undo"))
+        self._exec_wake.set()
+        return out
+
+    async def _run_undo(self, job_id: int, op_ids: list[int]) -> None:
+        done = failed = 0
+        problem: str | None = None
+        touched: list[str] = []
+        last_progress = 0.0
+        for index, op_id in enumerate(op_ids):
+            if self._is_cancelled(job_id):
+                break
+            try:
+                op = await self.undo_operation(op_id, in_job=True)
+            except ApiError:
+                continue  # undone from History meanwhile
+            if op.status == "undone":
+                done += 1
+                touched += [os.path.dirname(op.destination), os.path.dirname(op.source)]
+            else:
+                failed += 1
+                problem = problem or f"{os.path.basename(op.destination)}: {op.error}"
+            now = time.monotonic()
+            if now - last_progress >= PROGRESS_INTERVAL:
+                last_progress = now
+                await self._set_progress(job_id, (index + 1) / len(op_ids))
+            await self._run_waiting_automation()
+        left = len(op_ids) - done - failed
+        message = f"{failed} file(s) could not be put back ({problem})" if failed else None
+
+        def finish() -> JobOut | None:
+            with self.db.session() as session:
+                job = session.get(Job, job_id)
+                if job is None:
+                    return None
+                job.status = JobStatus.REVIEW.value
+                settle_job(session, job, force=True)
+                job.error = message or job.error
+                job.progress = 1.0
+                session.flush()
+                return load_job_out(session, job_id)
+
+        self._publish_job(await asyncio.to_thread(finish))
+        summary = f"Job #{job_id}: undid {done} of {len(op_ids)} rename(s)"
+        if message:
+            summary += f"; {message}"
+        elif left:
+            summary += f"; stopped with {left} left"
+        await self.bus.alog("error" if failed else "info", "fileops", summary, job_id=job_id)
+        if touched:
+            self.refresher.schedule(list(dict.fromkeys(touched)))
+
+    async def _undo_operation(self, op_id: int, in_job: bool) -> OperationOut:
+        def load() -> tuple[FileOpResult, int | None, int | None, str | None, list[str]]:
             with self.db.session() as session:
                 op = get_operation(session, op_id)
-                if op.status not in {"done", "undo_failed"}:
+                if op.status not in UNDOABLE:
                     raise conflict(f"operation is {op.status}; only completed operations can be undone")
+                dest_root: str | None = None
                 if op.job_id is not None:
                     job = session.get(Job, op.job_id)
-                    if job is not None and JobStatus(job.status) in ACTIVE_JOB_STATUSES:
+                    dest_root = job.dest_root if job is not None else None
+                    if job is not None and not in_job and JobStatus(job.status) in ACTIVE_JOB_STATUSES:
                         raise conflict(f"job is {job.status}; wait for it to finish")
                 if not op.result:
                     raise conflict("operation has no undo information")
-                return FileOpResult.model_validate(op.result), op.item_id, op.job_id
+                watched = list(session.scalars(select(WatchFolder.path)))
+                return FileOpResult.model_validate(op.result), op.item_id, op.job_id, dest_root, watched
 
-        result, item_id, job_id = await asyncio.to_thread(load)
+        result, item_id, job_id, dest_root, watched = await asyncio.to_thread(load)
         settings = self.store.get_app()
+        # Take the show or movie folders this leaves empty out of the library again.
+        libraries = [root for root in (*settings.library_roots.values(), dest_root) if root]
+        tidy = settings.remove_empty_source_folders and paths_mod.is_within(result.destination, libraries)
         try:
-            undone = await asyncio.to_thread(fileops.undo, result, allowed_roots=settings.allowed_roots)
+            undo = functools.partial(
+                fileops.undo, result, allowed_roots=settings.allowed_roots,
+                protected_dirs=[*libraries, *watched, *(m.target for m in settings.path_mappings)] if tidy else None,
+            )
+            undone = await self._in_files(undo)
         except Exception as exc:
             undone = FileOpResult(ok=False, mode=result.mode, source=result.destination, destination=result.source,
                                   error=str(exc))  # fmt: skip
@@ -2798,7 +2946,7 @@ class Pipeline:
                     session.flush()
                     if item is not None:
                         item_o = item_out(item, slim=True)
-                    job = session.get(Job, job_id) if job_id else None
+                    job = session.get(Job, job_id) if job_id and not in_job else None
                     if job is not None:
                         settle_job(session, job)
                         session.flush()
@@ -2814,6 +2962,8 @@ class Pipeline:
         if item_o is not None:
             self._publish_items([item_o])
         self._publish_job(job_o)
+        if in_job:
+            return op_out
         if undone.ok:
             await self.bus.alog("info", "fileops", f"Undid {os.path.basename(result.destination)}", job_id=job_id)
             if result.mode != RenameMode.TEST:
@@ -2982,6 +3132,28 @@ class WatchManager:
             with contextlib.suppress(Exception):
                 await self.watcher.stop()
 
+    async def _prune_trash(self) -> None:
+        """Delete replaced files that have been in the trash longer than the user wants to keep them."""
+        settings = self.store.get_app()
+        days = settings.delete_replaced_after_days
+        if days is None:
+            return
+
+        def run() -> trash_mod.Summary:
+            return trash_mod.prune(self.trash_places(settings), timedelta(days=days))
+
+        gone = await asyncio.to_thread(run)
+        if gone.files:
+            await self.bus.alog("info", "fileops",
+                                f"Deleted {gone.files} replaced file(s) from the trash ({fileops._fmt_bytes(gone.bytes)}): "
+                                f"older than {days} day(s)")  # fmt: skip
+
+    def trash_places(self, settings: AppSettings) -> list[trash_mod.Place]:
+        """Blocking: every folder that can hold replaced files."""
+        with self.db.session() as session:
+            replaced = list(session.scalars(select(Operation.replaced).where(Operation.replaced.is_not(None))))
+        return trash_mod.places(self.pipeline.config.trash_dir, settings.allowed_roots, replaced)
+
     def _prune_leftovers(self) -> int:
         """Delete held download leftovers older than a day: the holding folders of the watch folders
         and allowed roots, and those a level or two below a watch folder (a release whose watch folder's
@@ -3017,6 +3189,12 @@ class WatchManager:
                 raise
             except Exception:
                 log.exception("could not prune held download leftovers")
+            try:
+                await self._prune_trash()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("could not delete expired files from the trash")
             await asyncio.sleep(3600)
 
     async def restart(self) -> None:

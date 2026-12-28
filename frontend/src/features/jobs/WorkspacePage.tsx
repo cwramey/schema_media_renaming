@@ -14,6 +14,7 @@ import {
   Search,
   ShieldQuestion,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import {
@@ -26,6 +27,8 @@ import {
   useJobItems,
   useRematchJob,
   useSettings,
+  useStopUndoJob,
+  useUndoJob,
   useUpdateItem,
 } from '@/api/hooks';
 import { ApiError } from '@/api/client';
@@ -90,6 +93,8 @@ export default function WorkspacePage() {
   const execute = useExecuteJob();
   const cancel = useCancelJob();
   const rematchJob = useRematchJob();
+  const undoJob = useUndoJob();
+  const stopUndo = useStopUndoJob();
   const del = useDeleteJob();
 
   const [filter, setFilter] = useState<ItemFilter>('all');
@@ -104,6 +109,7 @@ export default function WorkspacePage() {
   const [modeOverride, setModeOverride] = useState<RenameMode | null>(null);
   const [confirmExec, setConfirmExec] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmUndo, setConfirmUndo] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
   const anchor = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -160,8 +166,12 @@ export default function WorkspacePage() {
     });
   }, [rowIndex]);
 
+  // Phone cards have different heights: remember them per file, not per position, or the cards
+  // overlap once an approved one leaves the list.
+  const rowKey = useCallback((index: number) => rows[index]?.id ?? index, [rows]);
   const virtualizer = useVirtualizer({
     count: rows.length,
+    getItemKey: phone ? rowKey : undefined,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => (phone ? 112 : 32),
     overscan: 12,
@@ -302,7 +312,9 @@ export default function WorkspacePage() {
     execBody = { item_ids: null };
     execCount = runnableTotal;
   }
-  const busy = detail?.status === 'executing' || detail?.status === 'matching' || detail?.status === 'queued';
+  const undoing = detail?.status === 'undoing';
+  const busy = undoing || detail?.status === 'executing' || detail?.status === 'matching' || detail?.status === 'queued';
+  const renamed = detail?.counts.done ?? 0;
   const canExecute = !!detail && execCount !== 0 && !busy && detail.status !== 'cancelled';
   const execLabel =
     execCount === null
@@ -348,7 +360,9 @@ export default function WorkspacePage() {
       bulkAct(status === 'approved' ? 'approve' : 'skip');
       return;
     }
-    if (activeItem && !['executing', 'done'].includes(activeItem.status)) {
+    // Only a file you can see: switching tabs can leave the active one out of the list.
+    const shown = activeIndex >= 0 || inlineInspector || sheetOpen;
+    if (shown && activeItem && !['executing', 'done'].includes(activeItem.status)) {
       update.mutate({ item: activeItem, patch: { status } });
       // Move on to the next row so review flows with one hand.
       if (activeIndex >= 0 && activeIndex < rows.length - 1) focusRow(activeIndex + 1);
@@ -475,9 +489,12 @@ export default function WorkspacePage() {
             <Menu
               items={[
                 { label: 'Re-match all', icon: <RefreshCcw />, onSelect: () => rematchJob.mutate(detail.id), disabled: busy },
-                { label: 'Cancel job', icon: <Ban />, onSelect: () => cancel.mutate(detail.id), disabled: !isActiveJob(detail.status) },
+                { label: 'Undo all renames', icon: <Undo2 />, onSelect: () => setConfirmUndo(true), disabled: busy || renamed === 0 },
+                undoing
+                  ? { label: 'Stop undo', icon: <Ban />, onSelect: () => stopUndo.mutate(detail.id) }
+                  : { label: 'Cancel job', icon: <Ban />, onSelect: () => cancel.mutate(detail.id), disabled: !isActiveJob(detail.status) },
                 { label: 'Keyboard shortcuts', icon: <Keyboard />, onSelect: () => setShowKeys(true) },
-                { label: 'Delete job', icon: <Trash2 />, danger: true, onSelect: () => setConfirmDelete(true), disabled: detail.status === 'executing' },
+                { label: 'Delete job', icon: <Trash2 />, danger: true, onSelect: () => setConfirmDelete(true), disabled: undoing || detail.status === 'executing' },
               ]}
             />
             <Tooltip content={<span>Execute <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd></span>}>
@@ -498,7 +515,7 @@ export default function WorkspacePage() {
           <ProgressBar
             className="h-0.5 rounded-none"
             value={detail.progress > 0 ? detail.progress : undefined}
-            label={detail.status === 'executing' ? 'Renaming progress' : 'Matching progress'}
+            label={undoing ? 'Undo progress' : detail.status === 'executing' ? 'Renaming progress' : 'Matching progress'}
           />
         )}
         {detail.error && <div className="border-t border-danger/30 bg-danger/10 px-6 py-2 text-xs text-danger">{detail.error}</div>}
@@ -685,7 +702,7 @@ export default function WorkspacePage() {
             className="w-[400px] shrink-0 overflow-y-auto border-l border-ink-800 bg-ink-900 outline-none animate-slide-in-right"
           >
             {activeItem ? (
-              <Inspector item={activeItem} searchRef={searchRef} />
+              <Inspector key={activeItem.id} item={activeItem} searchRef={searchRef} />
             ) : (
               <EmptyState compact title="Select a file" description="Its candidates, overrides and warnings show here." />
             )}
@@ -696,7 +713,7 @@ export default function WorkspacePage() {
       {/* phone / narrow: inspector sheet */}
       {!inlineInspector && (
         <Drawer open={sheetOpen && !!activeItem} onClose={() => setSheetOpen(false)} title={activeItem?.filename ?? 'Inspector'} width="420px">
-          {activeItem && <Inspector item={activeItem} searchRef={searchRef} />}
+          {activeItem && <Inspector key={activeItem.id} item={activeItem} searchRef={searchRef} />}
         </Drawer>
       )}
 
@@ -737,6 +754,16 @@ export default function WorkspacePage() {
           )}
         </ul>
       </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirmUndo}
+        onClose={() => setConfirmUndo(false)}
+        onConfirm={() => undoJob.mutate(detail.id, { onSettled: () => setConfirmUndo(false) })}
+        loading={undoJob.isPending}
+        title={`Undo ${renamed} rename${renamed === 1 ? '' : 's'}?`}
+        description="Schema puts every file of this job back exactly where it was, newest first, and restores the files they replaced. A file that changed since stays where it is. The files then wait for review."
+        confirmLabel="Undo all"
+      />
 
       <ConfirmDialog
         open={confirmDelete}

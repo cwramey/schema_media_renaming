@@ -48,6 +48,10 @@ EPISODE_TITLE_AGREE = 0.60  # filename episode title vs the provider episode the
 EPISODE_TITLE_STRONG = 0.80  # whole-series title lookup: accept the best episode at or above this ...
 EPISODE_TITLE_MARGIN = 0.20  # ... when it beats the runner-up by this much
 EPISODE_TITLE_MISMATCH = -0.15  # the number resolved, but to an episode with a different title
+# The number resolved, but the filename's episode title can't be checked (the provider has none) and
+# only a similar show name speaks for the match: "Black Books" is not "The Black Book".
+EPISODE_TITLE_UNCHECKED = -0.10
+TITLE_EXACT = 0.98  # the names are the same but for spacing
 
 EPISODIC = (MediaKind.SERIES, MediaKind.ANIME)
 
@@ -90,6 +94,8 @@ def best_title_similarity(queries: Iterable[str | None], names: Iterable[str | N
 
 
 _EP_STOP = frozenset({"the", "a", "an", "of", "and", "part"})
+# "Manny_s First Day", "Don t Look": the apostrophe became a separator in the filename
+_ORPHAN_SUFFIX = re.compile(r"(?<=[a-z0-9]) (s|t|re|ve|ll|d|m)(?= |$)")
 _ROMAN_PART = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6}
 _PART_SUFFIX = re.compile(
     r"(?:[\s,:;\-]+(?:part|pt)\.?\s*(?P<n>\d{1,2}|i{1,3}|iv|vi?)|\s*\((?:part\s*)?(?P<p>\d{1,2})\))\s*$",
@@ -110,7 +116,8 @@ def split_part(title: str | None) -> tuple[str, int | None]:
 def _episode_words(text: str) -> list[str]:
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
     text = re.sub(r"['’`]", "", text)  # "He's" -> "hes"
-    text = re.sub(r"[^a-z0-9 ]+", " ", text)
+    text = " ".join(re.sub(r"[^a-z0-9 ]+", " ", text).split())
+    text = _ORPHAN_SUFFIX.sub(r"\1", text)
     return [w for w in text.split() if w not in _EP_STOP]
 
 
@@ -147,6 +154,8 @@ class EpisodeCheck:
     label: str = ""  # "S02E05", "abs 15 -> S02E03", "2024-03-04 -> S2024E04"
     note: str | None = None
     title_mismatch: bool = False  # found, but the filename's episode title names another episode
+    title_unchecked: bool = False  # found, but the provider has no title to hold the filename's against
+    unlisted: bool = False  # the provider doesn't list it: numbered or dated from the filename instead
 
 
 @dataclass
@@ -177,6 +186,7 @@ def score_candidate(
     reasons = [f"title {round(title_sim * 100)}%"]
     score = TITLE_WEIGHT * title_sim
 
+    year_exact = file_year is not None and file_year == cand_year
     if file_year is not None and cand_year is not None:
         diff = abs(file_year - cand_year)
         if diff == 0:
@@ -190,11 +200,16 @@ def score_candidate(
             reasons.append(f"year {cand_year} ≠ {file_year}")
 
     if episode is not None and episode.found is not None:
-        if episode.found:
+        if episode.unlisted:
+            reasons.append(f"{episode.label} not listed yet")
+        elif episode.found:
             score += EPISODE_FOUND
             reasons.append(f"{episode.label} exists" if episode.label else "episode exists")
             if episode.title_mismatch:
                 score += EPISODE_TITLE_MISMATCH
+            elif episode.title_unchecked and title_sim < TITLE_EXACT and not year_exact:
+                score += EPISODE_TITLE_UNCHECKED
+                reasons.append("similar name only, episode title unconfirmed")
         else:
             score += EPISODE_MISSING
             reasons.append(f"{episode.label} missing" if episode.label else "episode missing")

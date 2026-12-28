@@ -1,7 +1,18 @@
-import { useSettings } from '@/api/hooks';
+import { useState } from 'react';
+import { useSettings, useTrash } from '@/api/hooks';
+import { ConfirmDialog } from '@/components/ui';
+import { formatBytes, formatNumber } from '@/lib/format';
 import { useSaveSetting } from '../api';
 import { RadioCards, Row, RowSkeleton, SectionError, Segmented, SettingsSection, ToggleRow } from '../controls';
-import { CONFLICT_CARDS, MODE_CARDS, clearSolvedOptions, selectedKey, CLEAR_SOLVED_DEFAULT } from '../mapping';
+import {
+  CLEAR_SOLVED_DEFAULT,
+  CONFLICT_CARDS,
+  MODE_CARDS,
+  clearSolvedOptions,
+  deleteReplacedOptions,
+  deletesReplacedNow,
+  selectedKey,
+} from '../mapping';
 
 export function MovingSection() {
   const settings = useSettings();
@@ -32,7 +43,7 @@ export function MovingSection() {
             group
             width="wide"
             label="If a file with that name already exists"
-            help='This is what caused the "Destination already exists" errors from the bonus clips.'
+            help="What happens when your library already has that movie or episode."
           >
             <RadioCards
               id="set-conflict"
@@ -44,6 +55,10 @@ export function MovingSection() {
               onChange={(v) => saveSetting('conflict_policy', v, 'the name clash setting')}
             />
           </Row>
+          <DeleteReplacedRow
+            value={s.delete_replaced_after_days ?? null}
+            onChange={(v) => saveSetting('delete_replaced_after_days', v, 'when replaced files are deleted')}
+          />
           <ToggleRow
             id="set-move-sidecars"
             label="Bring subtitles and info files along"
@@ -54,7 +69,7 @@ export function MovingSection() {
           <ToggleRow
             id="set-remove-empty"
             label="Delete empty download folders afterwards"
-            help="Once the video is moved out, the leftover empty folder in downloads is removed."
+            help="Once the video is moved out, the leftover empty folder in downloads is removed. Undo cleans up the same way in your library."
             checked={s.remove_empty_source_folders}
             onChange={(v) => saveSetting('remove_empty_source_folders', v, 'the empty folder setting')}
           />
@@ -72,6 +87,54 @@ export function MovingSection() {
         </>
       )}
     </SettingsSection>
+  );
+}
+
+function DeleteReplacedRow({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) {
+  const trash = useTrash().data;
+  const [asking, setAsking] = useState<number | null>(null);
+  const opts = deleteReplacedOptions(value);
+  const held = trash && `${formatNumber(trash.files)} file${trash.files === 1 ? '' : 's'} (${formatBytes(trash.bytes)})`;
+  return (
+    <>
+      <Row
+        id="set-delete-replaced"
+        group
+        label="Delete replaced files"
+        help={
+          <>
+            When a file in your library is replaced, the old one goes to a trash folder so Undo can bring it back. Choose
+            when it’s deleted for good. {held && (trash.files > 0 ? `In the trash now: ${held}.` : 'The trash is empty.')}
+          </>
+        }
+      >
+        <Segmented
+          id="set-delete-replaced"
+          labelledBy="set-delete-replaced-label"
+          describedBy="set-delete-replaced-help"
+          options={opts.map((o) => ({ value: o.key, label: o.label }))}
+          value={selectedKey(opts, value)}
+          onChange={(key) => {
+            const o = opts.find((x) => x.key === key);
+            if (!o) return;
+            if (deletesReplacedNow(o.value, trash)) setAsking(o.value);
+            else onChange(o.value);
+          }}
+        />
+      </Row>
+      <ConfirmDialog
+        open={asking !== null}
+        onClose={() => setAsking(null)}
+        onConfirm={() => {
+          if (asking !== null) onChange(asking);
+          setAsking(null);
+        }}
+        tone="danger"
+        title={`Delete files replaced more than ${asking ?? 0} days ago?`}
+        description={`Schema deletes them for good within the hour, and from then on every replaced file once it’s ${asking ?? 0} days old. Undo can’t bring a deleted file back.${held ? ` The trash now holds ${held}.` : ''}`}
+        confirmLabel="Delete them"
+      />
+    </>
   );
 }
 

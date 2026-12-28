@@ -34,6 +34,7 @@ class Numbering:
     version: int | None = None
     strict: bool = True
     suspicious: bool = False
+    half: str | None = None  # "12.5": an extra between two episodes, never the whole-numbered one
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ def _overlaps(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
 def _expand(first: int, more: str) -> list[int]:
     """'S01E02' + '-03' -> [2, 3]; 'E02E03' -> [2, 3]; range for '-' delimiters."""
     eps = [first]
+    more = _EXPAND_SPACES.sub(r"\1", _EXPAND_SEASON.sub("", more))  # ".S01E02", " & E02" -> "E02", "&E02"
     for m in _EXPAND_PART.finditer(more):
         delim, num = m.group(1).strip(" .").lower(), int(m.group(2))
         prev = eps[-1]
@@ -72,7 +74,8 @@ def _version(m: re.Match[str]) -> int | None:
 
 _SXE = re.compile(
     rf"{B0}s(?P<s>\d{{1,4}}){S}?ep?(?P<e>\d{{1,4}})"
-    rf"(?P<more>(?:(?:[ .]?e|-e?|&e?|\+e?)\d{{1,4}}(?![0-9]*[pi]{B1}))*)"
+    # "E02", "-E02", "-02", " & E02", ".S01E02", "-S01E02" (the same season only)
+    rf"(?P<more>(?:(?:[ .]?(?:[-&+][ .]?)?(?:s(?P=s)[ .]?)?e|[-&+])\d{{1,4}}(?![0-9]*[pi]{B1}))*)"
     rf"(?:v(?P<v>\d))?{B1}",
     re.IGNORECASE,
 )
@@ -133,6 +136,11 @@ _SEASON_ONLY = re.compile(
 
 
 _EXPAND_PART = re.compile(r"([ .]?[a-z]*|[-&+~][a-z]*)(\d{1,4})", re.IGNORECASE)
+_EXPAND_SEASON = re.compile(r"s\d{1,4}[ .]?(?=e)", re.IGNORECASE)
+_EXPAND_SPACES = re.compile(r"[ .]*([-&+])[ .]*")
+# "12.5" / "S01E05.5": a recap or extra between two episodes. Dotted names are read that way only
+# right before a resolution ("S01E05.5.Days.Later" is episode 5, "5 Days Later").
+_HALF = re.compile(r"\.5(?=$|[ \[(]|v\d|\.\d{3,4}[pi])", re.IGNORECASE)
 _NXN_SEASON = re.compile(r"\d{1,2}x", re.IGNORECASE)
 
 # Every pattern ``find_numbering`` scans with ``_first_free``. The parser's prefilter tells it
@@ -164,6 +172,21 @@ def find_numbering(
     ``live``: indices into ``PATTERNS`` that may match ``text`` (parser prefilter; other
     numbers are ignored); None scans every pattern.
     """
+    num = _find(text, spans=spans, ctx=ctx, title_start=title_start, live=live)
+    if num is not None and text.startswith(".5", num.end) and len(num.episodes or num.absolute) == 1:
+        m = _HALF.match(text, num.end)
+        if m:
+            # Filing it as the whole number would collide with (or replace) the real episode:
+            # treat it as an unnumbered special, found by title or left for review.
+            num.half = f"{(num.episodes or num.absolute)[0]}.5"
+            num.end, num.season, num.episodes, num.absolute, num.special = m.end(), 0, [], [], True
+    return num
+
+
+def _find(
+    text: str, *, spans: list[tuple[int, int]], ctx: NumberingContext, title_start: int,
+    live: AbstractSet[int] | None,
+) -> Numbering | None:
     if live is None:
         live = _EVERY_PATTERN
     for m in _first_free(_SXE, text, spans, title_start) if _I_SXE in live else ():

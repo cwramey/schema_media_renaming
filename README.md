@@ -40,7 +40,7 @@ All screenshots are from the built-in demo mode, which uses a fictional library.
 
 ![Match workspace listing 25 demo files with parsed tags, proposed paths, confidence scores and the item inspector](docs/images/workspace.png)
 
-**History** - every move with its original and new path, and one-click undo.
+**History** - every move with its original and new path, and one-click undo. A job's menu undoes everything it renamed at once.
 
 ![History page listing moved files with source and destination paths and Undo buttons](docs/images/history.png)
 
@@ -52,13 +52,14 @@ All screenshots are from the built-in demo mode, which uses a fictional library.
 
 - **Preview first** - every job shows *original → parsed → proposed path* with confidence scores. Low-confidence items wait for review, including items from automated jobs.
 - **Metadata providers with fallback** - TMDb, TheTVDB, AniDB, Trakt and TVmaze, with per-kind priority chains and recorded fallback reasons.
-- **TV and anime logic** - multi-episode files, specials (`S00Exx` and un-numbered OVAs), daily shows, and absolute ↔ seasonal anime numbering through provider absolute order and the Anime-Lists mapping.
+- **IDs in names** - a file or folder with an ID, such as `Heat (1995) [tmdbid-949]`, `{tvdb-81189}` or `tt0113277`, is matched by that ID instead of a title search. An ID that contradicts the title waits for review.
+- **TV and anime logic** - multi-episode files, specials (`S00Exx` and un-numbered OVAs), daily shows (named by air date when the provider doesn't list the episode yet, after your approval), and absolute ↔ seasonal anime numbering through provider absolute order and the Anime-Lists mapping.
 - **FileBot-compatible formats** - `{n} - {s00e00} - {t}` and `{ny}/{'Season '+s}/…` work as-is, evaluated by a sandboxed engine with live validation.
 - **Automation** - watch folders, SABnzbd / qBittorrent / generic webhooks with path mappings and category → kind hints, and targeted Plex / Jellyfin / Emby refreshes.
 - **Waits for the whole download** - a watch-folder file is moved only once its entire download folder has been unchanged for `release_quiet_seconds` (default 120 s) and holds no temp file (`*.part`, `*.aria2`, `*.!qB` …). A movie is never moved while its extras are still downloading, so the download client doesn't re-download a file that vanished mid-torrent.
 - **Download-folder cleanup** - after a move job from a watch folder or webhook, once every video in the download folder is in the library (samples and extras skipped), the folder and its leftovers (`.nfo`, `.jpg`, `.txt`, samples, extras) go to a holding folder, `.schema-trash/leftovers/`, on the same disk and are deleted after 24 h. Undo still works in the meantime. Controlled by `clean_release_folders` (on by default).
-- **Safe file operations** - atomic moves, conflict policies (skip, overwrite, upgrade, index, fail), sidecars that travel with their video, files restricted to configured roots, and a persistent undo journal. Replaced files are moved to trash, never deleted.
-- **Tidy libraries** - a movie already in its own folder has that folder renamed in place; source folders left empty by a move are removed (never a root).
+- **Safe file operations** - atomic moves, conflict policies (skip, overwrite, upgrade, index, fail), sidecars that travel with their video (including a release's `Subs/` folder), files restricted to configured roots, and a persistent undo journal. Replaced files are moved to trash, and deleted only if you set a time limit.
+- **Tidy libraries** - a movie already in its own folder has that folder renamed in place; source folders left empty by a move, and library folders left empty by an undo, are removed (never a root).
 - **One container** - one process serves the API, WebSocket live updates and the web app on port 8420; state lives in SQLite under `/config`. Works on Unraid, behind a reverse proxy, and as a drop-in for the `jlesage/filebot` volume layout.
 - **Demo mode** - a fictional sample library matched by an offline fixtures provider, no API keys needed.
 
@@ -144,6 +145,7 @@ Download-folder handling (**Settings → Moving files**):
 |---|---|---|---|
 | `remove_empty_source_folders` | on | Delete empty download folders afterwards | After a move, removes source folders left completely empty, stopping at any protected folder |
 | `clean_release_folders` | on | Clean up download folders afterwards | After a watch-folder or webhook move job, moves a finished download folder and its leftovers to `.schema-trash/leftovers/` and deletes it after 24 h |
+| `delete_replaced_after_days` | off | Delete replaced files | Files replaced by the overwrite / upgrade policies stay in trash; with a number of days set, they are deleted for good (checked hourly) once they have been there that long |
 | `release_quiet_seconds` | `120` | (settings API only) | Watch folders wait until the whole download folder has been unchanged this long; `0` turns the wait off |
 
 ## Documentation
@@ -177,7 +179,7 @@ logo/      source brand assets (processed by scripts/brand.py)
 
 - **Clients that re-download** - rdt-client and similar clients must remove the torrent when it finishes, or they may fetch the files again after Schema moves them (see [Download clients](#download-clients)).
 - **Download-folder cleanup scope** - only move jobs started by a watch folder or webhook are cleaned up; a folder is kept while it still holds a temp file or a video Schema hasn't moved.
-- **Trash is yours to empty** - leftovers are deleted after 24 h, but files replaced by the overwrite / upgrade policies stay in trash until you delete them.
+- **Replaced files take space** - leftovers are deleted after 24 h, but files replaced by the overwrite / upgrade policies stay in trash until you delete them or turn on **Delete replaced files** (Settings → Moving files).
 - **Hardlinks** - fail across filesystems (including between Unraid `/mnt/user` shares) with a clear error instead of copying.
 - **Reverse proxy** - Schema must be served at the root of a host name; sub-paths such as `/schema/` are not supported.
 - **Not in v1** - music and photo renaming, subtitle downloading, artwork / NFO writing, multi-user roles and transcoding.

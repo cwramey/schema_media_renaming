@@ -8,6 +8,7 @@ import { useAuthStatus } from '@/api/hooks';
 import { Splash } from '@/components/brand/Mark';
 import { ToastViewport } from '@/components/ui';
 import { AppShell } from '@/components/layout/AppShell';
+import { ErrorBoundary } from '@/components/layout/ErrorBoundary';
 import { RouteFallback } from '@/components/layout/RouteFallback';
 import { NotFoundPage } from '@/components/layout/NotFoundPage';
 import { loadFormatBuilder, loadSettings, loadWorkspace } from '@/components/layout/preload';
@@ -27,7 +28,9 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <Root />
+        <ErrorBoundary>
+          <Root />
+        </ErrorBoundary>
       </BrowserRouter>
       <ToastViewport />
     </QueryClientProvider>

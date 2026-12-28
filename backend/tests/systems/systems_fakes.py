@@ -235,7 +235,7 @@ class FakeFileOps:
                 moved.append(sc)
         return FileOpResult(ok=True, bytes=size, verified=True, sidecars=moved, **base)
 
-    def undo(self, result: FileOpResult, *, allowed_roots: list[str]) -> FileOpResult:
+    def undo(self, result: FileOpResult, *, allowed_roots: list[str], protected_dirs=None) -> FileOpResult:
         self.undone.append(result)
         base = {"mode": result.mode, "source": result.destination, "destination": result.source}
         dst = Path(result.destination)

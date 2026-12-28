@@ -73,7 +73,7 @@ export function StatusPill({ tone, label, pulse, className }: StatusPillProps) {
 export const JobStatusPill = ({ status, className }: { status: JobStatus; className?: string }) => (
   <StatusPill
     {...JOB_STATUS[status]}
-    pulse={status === 'matching' || status === 'executing'}
+    pulse={status === 'matching' || status === 'executing' || status === 'undoing'}
     className={className}
   />
 );

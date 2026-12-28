@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body
@@ -17,11 +18,13 @@ from schema_app.api_models import (
     ProvidersOut,
     RestoreOut,
     SettingsBackup,
+    TrashOut,
 )
 from schema_app.deps import AppContext, CtxDep
 from schema_app.domain import MediaServerConfig, ProviderStatus
 from schema_app.services import backup as backup_mod
 from schema_app.services import mediaservers
+from schema_app.services import trash as trash_mod
 from schema_app.services.jobs import ApiError
 from schema_app.services.settings_store import SettingsError, same_server_url
 
@@ -51,6 +54,16 @@ async def settings_put(body: AppSettings, ctx: CtxDep) -> AppSettings:
         await ctx.watch.restart()
     await ctx.bus.alog("info", "system", "Settings updated")
     return saved
+
+
+@router.get("/settings/trash", response_model=TrashOut)
+def settings_trash(ctx: CtxDep) -> TrashOut:
+    """How many replaced files the trash holds (what ``delete_replaced_after_days`` would delete)."""
+    if ctx.watch is None:
+        return TrashOut()
+    held = trash_mod.summary(ctx.watch.trash_places(ctx.store.get_app()))
+    oldest = held.oldest.astimezone(UTC) if held.oldest else None  # the manifests hold local time
+    return TrashOut(files=held.files, bytes=held.bytes, oldest=oldest)
 
 
 @router.get("/settings/backup", response_model=SettingsBackup)

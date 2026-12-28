@@ -23,6 +23,7 @@ ACTIVE_FOR_DASHBOARD = (
     JobStatus.REVIEW,
     JobStatus.READY,
     JobStatus.EXECUTING,
+    JobStatus.UNDOING,
 )
 
 

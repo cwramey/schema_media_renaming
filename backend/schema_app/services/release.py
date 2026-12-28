@@ -194,6 +194,16 @@ def owned_release(source: str | Path, top: str | Path) -> Path | None:
     return None
 
 
+def part_of_release(release_name: str, sub: str) -> bool:
+    """The sub-folder ``sub`` belongs to the release folder ``release_name``: it is named after it, or
+    it is a plain season folder ("Series 1", "Specials") of a season the release covers."""
+    season = parser_mod.season_of_folder(sub)
+    if season is None:
+        return names_match(release_name, sub)
+    seasons = _identity(release_name).seasons
+    return season == 0 or seasons is None or seasons[0] <= season <= seasons[1]
+
+
 def dir_is_clutter(name: str) -> bool:
     """A sub-folder name releases ship with (Featurettes, Sample, Subs, Screens, Proof ...)."""
     return _DIR_SEPARATORS.sub(" ", name.casefold()).strip() in CLUTTER_DIRS

@@ -132,6 +132,13 @@ class TvdbProvider(HttpProvider):
             return str(translations[self.lang3])
         return str(record.get("name") or "")
 
+    def _detail_name(self, d: dict[str, Any]) -> str:
+        """The title of an ``/extended`` record in the chosen language, else the original one."""
+        for t in (d.get("translations") or {}).get("nameTranslations") or []:
+            if t.get("language") == self.lang3 and t.get("name"):
+                return str(t["name"])
+        return str(d.get("name") or "")
+
     def _search_series(self, r: dict[str, Any]) -> SeriesInfo:
         title, suffix_year = split_title_year(self._name(r))
         ids = {"tvdb": str(r.get("tvdb_id") or r.get("id", "")).replace("series-", "")}
@@ -170,12 +177,7 @@ class TvdbProvider(HttpProvider):
         d = await self._extended(series_id)
         if not d:
             raise ProviderNotFound(f"tvdb: series {series_id} not found")
-        name = d.get("name") or ""
-        for t in (d.get("translations") or {}).get("nameTranslations") or []:
-            if t.get("language") == self.lang3 and t.get("name"):
-                name = t["name"]
-                break
-        title, suffix_year = split_title_year(name)
+        title, suffix_year = split_title_year(self._detail_name(d))
         aliases = [a.get("name") for a in d.get("aliases") or [] if isinstance(a, dict) and a.get("name")]
         if d.get("name") and split_title_year(d["name"])[0] != title:
             aliases.append(split_title_year(d["name"])[0])
@@ -262,13 +264,16 @@ class TvdbProvider(HttpProvider):
         d = data.get("data") or {}
         if not d:
             raise ProviderNotFound(f"tvdb: movie {movie_id} not found")
-        title, suffix_year = split_title_year(d.get("name") or "")
-        ids = {"tvdb": str(d.get("id", movie_id)), **_remote_ids(d.get("remoteIds"))}
+        title, suffix_year = split_title_year(self._detail_name(d))
+        original = split_title_year(d.get("name") or "")[0]
         return MovieInfo(
-            ref=ProviderRef(provider=self.name, id=ids["tvdb"]), title=title,
+            ref=ProviderRef(provider=self.name, id=str(d.get("id", movie_id))), title=title,
+            original_title=original or None,
             year=year_of(d.get("year")) or suffix_year,
-            aliases=dedupe([a.get("name") for a in d.get("aliases") or [] if isinstance(a, dict)]),
-            ids=ids, runtime_minutes=d.get("runtime"), poster_url=_poster(None, d.get("image")),
+            aliases=dedupe([original if original != title else "",
+                            *(a.get("name") for a in d.get("aliases") or [] if isinstance(a, dict))]),
+            ids={"tvdb": str(d.get("id", movie_id)), **_remote_ids(d.get("remoteIds"))},
+            runtime_minutes=d.get("runtime"), poster_url=_poster(None, d.get("image")),
             genres=[g.get("name") for g in d.get("genres") or [] if g.get("name")],
         )
 
@@ -276,11 +281,17 @@ class TvdbProvider(HttpProvider):
         await self._bearer(force=True)
 
     async def lookup_series_id(self, source: str, value: str) -> str | None:
+        return await self._lookup("series", source, value)
+
+    async def lookup_movie_id(self, source: str, value: str) -> str | None:
+        return await self._lookup("movie", source, value)
+
+    async def _lookup(self, kind: str, source: str, value: str) -> str | None:
         if source not in ("imdb", "tmdb") or not value:
             return None
         data = await self._get(f"search/remoteid/{value}", ttl=TTL_DETAILS)
         for hit in data.get("data") or []:
-            series = hit.get("series") if isinstance(hit, dict) else None
-            if series and series.get("id"):
-                return str(series["id"])
+            record = hit.get(kind) if isinstance(hit, dict) else None
+            if record and record.get("id"):
+                return str(record["id"])
         return None

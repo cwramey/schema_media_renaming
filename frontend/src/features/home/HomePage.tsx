@@ -326,7 +326,8 @@ function SettleCountdown({ file, title, skew }: { file: IncomingFile; title: str
   const start = useStartNow();
   const progress = settleProgress(file, useNow(1000) + skew);
   if (!progress) return null;
-  const starting = start.isPending || start.isSuccess || progress.due;
+  // `started` is 0 when the file is gone or the folder isn't being watched: nothing will happen.
+  const starting = start.isPending || (start.data?.started ?? 0) > 0 || progress.due;
   return (
     <>
       <div className="text-[13px] text-muted">

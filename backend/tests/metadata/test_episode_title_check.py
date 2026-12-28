@@ -62,6 +62,8 @@ def ted_world() -> object:
 def test_episode_title_similarity_basics() -> None:
     assert episode_title_similarity("Dia de los Dangerous", "Dia de los Dangerous!") == 1.0
     assert episode_title_similarity("Hes Gotta Have It", "He's Gotta Have It") == 1.0
+    assert episode_title_similarity("Manny s First Day", "Manny's First Day") == 1.0  # "Manny_s" in the name
+    assert episode_title_similarity("Don t Look Back", "Don't Look Back") == 1.0
     assert episode_title_similarity("Strike", "Olympics") == 0.0
     assert episode_title_similarity("Just Say Yes Part 2", "Just Say Yes") == 1.0
     assert episode_title_similarity("The Family That Slays Together, Part 1", "The Family That Slays Together (2)") == 0.0
@@ -167,3 +169,54 @@ async def test_numbers_typed_by_the_user_are_not_second_guessed() -> None:
         parse("/x/Venture Brothers, The - S1E02 - Dia de los Dangerous.avi"), MatchHint(season=1, episodes=[2]))
     assert se(r) == [(1, 2)]
     assert "episode_title_mismatch" not in r.warnings
+
+
+# --------------------------------------------------------------------------- a similar show name (2026-12-23)
+
+
+def black_books_world(*, tmdb_title: str = "Manny's First Day", other_title: str = "") -> object:
+    """TMDb has "Black Books"; the next provider only knows the 2021 show "The Black Book"."""
+    tmdb = named(P, series=[series("1", "Black Books", 2000, seasons=3)],
+                 episodes={"1": [ep("1", 1, 1, "Cooking the Books", provider=P), ep("1", 1, 2, tmdb_title, provider=P)]})
+    ref = ProviderRef(provider="tvdb", id="2")
+    other = SeriesInfo(ref=ref, title="The Black Book", year=2021, ids={"tvdb": "2"}, season_count=1)
+    tvdb = named("tvdb", series=[other], episodes={"2": [ep("2", 1, n, other_title, provider="tvdb") for n in (1, 2)]})
+    return fake_registry([tmdb, tvdb])
+
+
+async def test_underscore_apostrophe_keeps_the_right_show() -> None:
+    r = await Matcher(black_books_world()).match(parse("/media/downloads/Black Books_S01E02_Manny_s First Day.mp4"))
+    assert r.best is not None and r.best.title == "Black Books"
+    assert se(r) == [(1, 2)] and r.confidence >= 0.85 and not r.warnings
+
+
+async def test_similar_show_without_episode_titles_never_auto_runs() -> None:
+    """The right show looks wrong (its episode was renamed): the near-namesake whose episode has no
+    title to compare must not win with an auto-run score."""
+    path = "/media/downloads/Black Books_S01E02_Manny_s First Day.mp4"
+    r = await Matcher(black_books_world(tmdb_title="Something Else Entirely")).match(parse(path))
+    assert r.confidence < 0.85
+    other = next(c for c in r.candidates if c.title == "The Black Book")
+    assert other.score < 0.85
+    assert "similar name only, episode title unconfirmed" in other.reasons
+
+
+async def test_unconfirmed_episode_title_is_fine_when_name_or_year_is_exact() -> None:
+    path = "/media/downloads/Black Books/Black Books - S01E02 - Manny's First Day.mp4"
+    r = await Matcher(black_books_world(tmdb_title="Episode 2")).match(parse(path))
+    assert r.best is not None and r.best.title == "Black Books" and r.confidence >= 0.85
+
+
+async def test_season_pack_goes_to_the_one_namesake_that_has_every_episode() -> None:
+    """2026-11-30: a "Trial.and.Error" pack was split between the shows of 1988, 2022 and 2017. The last
+    episodes only exist in the 2017 show, which decides for the whole folder."""
+    counts = {"1": 8, "2": 10, "3": 13}
+    shows = [series("1", "Trial and Error", 1988), series("2", "Trial and Error", 2022),
+             series("3", "Trial & Error", 2017)]  # fmt: skip
+    eps = {sid: [ep(sid, 1, n, f"Episode {n}", provider=P) for n in range(1, last + 1)] for sid, last in counts.items()}
+    folder = "/media/downloads/Trial.and.Error.S01.1080p.WEBRip.x265-KONTRAST/Trial.and.Error."
+    names = ["S01E01E02", *(f"S01E{n:02d}" for n in range(3, 14))]
+    results = await Matcher(fake_registry([named(P, series=shows, episodes=eps)])).match_many(
+        [parse(f"{folder}{n}.1080p.WEBRip.x265-KONTRAST.mkv") for n in names])
+    assert {(r.best.title, r.best.year) for r in results if r.best} == {("Trial & Error", 2017)}
+    assert all(r.best and r.confidence >= 0.85 and "ambiguous_match" not in r.warnings for r in results)

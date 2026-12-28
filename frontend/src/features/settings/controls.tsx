@@ -288,7 +288,7 @@ export function RadioCards<V extends string>({
 
 /**
  * Text input that saves on blur or Enter (never on every keystroke). Escape restores the saved
- * value. With `browse`, a Browse button opens the server folder picker below the input.
+ * value, and moving focus to a `data-no-commit` button doesn't save. With `browse`, a Browse button opens the server folder picker below the input.
  */
 export function TextSetting({
   id,
@@ -356,7 +356,9 @@ export function TextSetting({
           invalid={!!error}
           aria-describedby={[describedBy, error ? errId : null].filter(Boolean).join(' ') || undefined}
           onChange={(e) => setText(e.target.value)}
-          onBlur={() => commit(text)}
+          onBlur={(e) => {
+            if (!(e.relatedTarget as HTMLElement | null)?.closest('[data-no-commit]')) commit(text);
+          }}
           onKeyDown={onKey}
           spellCheck={false}
           autoComplete="off"

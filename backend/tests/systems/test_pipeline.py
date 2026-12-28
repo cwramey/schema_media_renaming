@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import zlib
 from pathlib import Path
 
@@ -721,24 +722,51 @@ def test_db_rows_match_api(env):
         assert row.search_text.startswith(str(env.incoming).lower())
 
 
-def test_upgrade_rank_of_untagged_existing_file_comes_from_probe(tmp_path, monkeypatch):
-    """Schema's own names carry no quality tags: they must not rank 0 (any 720p would "upgrade" them)."""
+def test_upgrade_compares_both_files_on_equal_terms(tmp_path, monkeypatch):
+    """Schema's own names carry no quality tags: ranked by name alone, any tagged 720p would "upgrade"
+    an untagged 2160p, and a tagged 1080p WEBRip an untagged 1080p remux."""
     from schema_app.core import pipeline as pipeline_mod
+    from schema_app.core.parser import parse
     from schema_app.domain import ProbeInfo
 
-    existing = tmp_path / "The Matrix (1999).mkv"
-    existing.write_bytes(b"x")
-    rank = pipeline_mod.Pipeline._existing_rank
+    sizes = {}  # path -> what the probe sees
 
+    def ranks(incoming: str, existing: str) -> tuple[int | None, int | None]:
+        for name in (incoming, existing):
+            (tmp_path / name).write_bytes(b"x")
+        source, there = str(tmp_path / incoming), str(tmp_path / existing)
+        pipe = pipeline_mod.Pipeline.__new__(pipeline_mod.Pipeline)
+        return pipe._upgrade_ranks(source, parse(source).quality, there)
+
+    monkeypatch.setattr(pipeline_mod.probe_mod, "probe", lambda path: sizes.get(Path(path).name))
     monkeypatch.setattr(pipeline_mod.probe_mod, "available", lambda: None)
-    assert rank(None, str(existing)) is None  # can't tell -> upgrade skips
+    assert ranks("Movie.2010.1080p.WEBRip.mkv", "Movie (2010).mkv")[1] is None  # can't tell -> skipped
+    # one name says nothing about the rip: equal pictures tie, and fileops then keeps the larger file
+    incoming, existing = ranks("Movie.2010.1080p.WEBRip.mkv", "Movie (2010) - 1080p.mkv")
+    assert incoming == existing
+    # both names tell everything: a remux beats a WEBRip
+    incoming, existing = ranks("Movie.2010.1080p.WEBRip.mkv", "Movie.2010.1080p.BluRay.REMUX.mkv")
+    assert incoming < existing
 
     monkeypatch.setattr(pipeline_mod.probe_mod, "available", lambda: "mediainfo")
-    monkeypatch.setattr(pipeline_mod.probe_mod, "probe", lambda path: ProbeInfo(width=3840, height=1600))
-    uhd = rank(None, str(existing))
-    tagged_720p = tmp_path / "The.Matrix.1999.720p.HDTV.mkv"
-    tagged_720p.write_bytes(b"x")
-    assert uhd is not None and uhd > rank(None, str(tagged_720p))
+    uhd, hd = ProbeInfo(width=3840, height=1600), ProbeInfo(width=1920, height=800)
+    sizes.update({"Movie (2010).mkv": uhd, "Movie.2010.720p.HDTV.mkv": ProbeInfo(width=1280, height=720)})
+    incoming, existing = ranks("Movie.2010.720p.HDTV.mkv", "Movie (2010).mkv")
+    assert incoming < existing
+    sizes.update({"Movie (2010).mkv": hd, "Movie.2010.1080p.WEBRip.mkv": hd, "movie.mkv": uhd})
+    incoming, existing = ranks("Movie.2010.1080p.WEBRip.mkv", "Movie (2010).mkv")
+    assert incoming == existing
+    # an incoming file without tags is measured too (it used to rank 0: never an upgrade)
+    incoming, existing = ranks("movie.mkv", "Movie (2010).mkv")
+    assert incoming > existing
+
+
+def test_in_between_resolutions_rank_between_their_neighbours():
+    from schema_app.domain import QualityInfo
+
+    labels = ["360p", "480p", "540p", "576p", "720p", "1080p", "2160p"]
+    ranks = [QualityInfo(resolution=label).rank() for label in labels]
+    assert ranks == sorted(set(ranks)) and ranks[0] > QualityInfo().rank()
 
 
 # --------------------------------------------------------------------------- dry runs (mode "test")
@@ -834,3 +862,51 @@ def test_undo_of_dry_run_does_not_touch_the_item(env):
     assert "undone" not in job["items"][0]["warnings"]
     assert job["status"] == "completed"
     assert Path(job["items"][0]["final_path"]).exists()
+
+
+def test_same_name_with_two_extensions_is_a_duplicate_in_the_batch(env):
+    """Media servers show "Film (2010).avi" and "Film (2010).mkv" twice: neither runs unprompted."""
+    env.touch("a/Film.2010.mkv")
+    env.touch("b/Film.2010.avi")
+    job = env.create_job(env.incoming)
+    assert [i["status"] for i in job["items"]] == ["review", "review"]
+    assert all("duplicate_in_batch" in i["warnings"] for i in job["items"])
+
+
+def test_concurrent_undo_keeps_the_first_result(env, monkeypatch):
+    """A double click on Undo: the second request used to record "undo failed" over the success."""
+    from schema_app.services import fileops
+
+    src = env.touch("Film.2010.mkv")
+    job = env.create_job(src)
+    env.client.post(f"/api/jobs/{job['id']}/execute", json={"mode": "copy"})
+    env.wait(job["id"])
+    op_id = env.client.get("/api/operations").json()[0]["id"]
+    started, release = threading.Event(), threading.Event()
+    real = fileops.undo
+
+    def slow(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(fileops, "undo", slow)
+    first: list[int] = []
+    worker = threading.Thread(target=lambda: first.append(env.client.post(f"/api/operations/{op_id}/undo").status_code))
+    worker.start()
+    try:
+        assert started.wait(5)
+        assert env.client.post(f"/api/operations/{op_id}/undo").status_code == 409
+    finally:
+        release.set()
+        worker.join(5)
+    assert first == [200]
+    assert env.client.get("/api/operations").json()[0]["status"] == "undone"
+
+
+def test_execute_with_more_ids_than_sqlite_takes_in_one_statement(env):
+    job = env.create_job(env.touch("Film.2010.mkv"))
+    ids = [*range(10_000_000, 10_040_000), job["items"][0]["id"]]
+    response = env.client.post(f"/api/jobs/{job['id']}/execute", json={"mode": "copy", "item_ids": ids})
+    assert response.status_code == 200, response.text
+    assert env.wait(job["id"])["status"] == "completed"

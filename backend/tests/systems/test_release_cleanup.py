@@ -225,3 +225,14 @@ def test_manual_jobs_and_setting_off_leave_the_folder(env, real_fileops) -> None
     other = _war_dogs(env.incoming / "again")
     _webhook(env, other)
     assert (other / "WWW.YTS.MX.jpg").exists() and _held(env) == []
+
+
+@pytest.mark.parametrize(("release_name", "season_dir", "cleaned"), [
+    ("Black Books (2000) Complete", "Series 1", True),
+    ("Black.Books.S01-S03.1080p", "Season 2", True),
+    ("Black.Books.S01-S03.1080p", "Specials", True),
+    ("Black.Books.S01-S03.1080p", "Season 7", False),
+    ("Black Books (2000) Complete", "Another Show", False),
+])  # fmt: skip
+def test_season_folders_of_a_pack_do_not_keep_it(release_name: str, season_dir: str, cleaned: bool) -> None:
+    assert release.part_of_release(release_name, season_dir) is cleaned

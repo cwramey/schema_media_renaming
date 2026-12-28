@@ -7,6 +7,8 @@ import {
   checkAbsolutePath,
   checkExtension,
   clearSolvedOptions,
+  deletesReplacedNow,
+  deleteReplacedOptions,
   confidenceOptions,
   detectPreset,
   formatSeconds,
@@ -91,6 +93,26 @@ describe('clear solved mapping', () => {
     const opts = clearSolvedOptions(48);
     expect(opts.at(-1)).toMatchObject({ key: 'custom', value: 48, label: 'After 2 days (custom)' });
     expect(clearSolvedOptions(5).at(-1)?.label).toBe('After 5 hours (custom)');
+  });
+});
+
+describe('delete replaced files mapping', () => {
+  const day = 86_400_000;
+  const now = Date.parse('2026-12-01T00:00:00Z');
+  const trash = { files: 3, bytes: 100, oldest: new Date(now - 40 * day).toISOString() };
+
+  it('is off by default, also on an older server without the setting', () => {
+    expect(selectedKey(deleteReplacedOptions(undefined), null)).toBe('never');
+    expect(deleteReplacedOptions(undefined)).toHaveLength(4);
+    expect(deleteReplacedOptions(1).at(-1)).toMatchObject({ key: 'custom', value: 1, label: 'After 1 day (custom)' });
+  });
+
+  it('asks first when files would be deleted right away', () => {
+    expect(deletesReplacedNow(30, trash, now)).toBe(true);
+    expect(deletesReplacedNow(90, trash, now)).toBe(false);
+    expect(deletesReplacedNow(null, trash, now)).toBe(false);
+    expect(deletesReplacedNow(7, { files: 0, bytes: 0, oldest: null }, now)).toBe(false);
+    expect(deletesReplacedNow(7, undefined, now)).toBe(true); // the trash couldn't be read
   });
 });
 

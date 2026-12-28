@@ -62,6 +62,7 @@ import type {
   PreviewRequest,
   ProvidersIn,
   ProvidersOut,
+  TrashInfo,
   ProviderStatus,
   StartNowRequest,
   StartNowResult,
@@ -360,6 +361,11 @@ export const useExecuteJob = () =>
   );
 export const useCancelJob = () =>
   useJobAction((id: number) => api.post<JobOut>(`/jobs/${id}/cancel`), 'Could not cancel the job', 'Job cancelled');
+/** Put back every file the job renamed (runs in the background, like a rename). */
+export const useUndoJob = () =>
+  useJobAction((id: number) => api.post<JobOut>(`/jobs/${id}/undo`), 'Could not undo the job', 'Undoing the job');
+export const useStopUndoJob = () =>
+  useJobAction((id: number) => api.post<JobOut>(`/jobs/${id}/cancel`), 'Could not stop the undo', 'Stopping after the current file');
 export const useRematchJob = () =>
   useJobAction((id: number) => api.post<JobOut>(`/jobs/${id}/rematch`), 'Could not re-match the job', 'Re-matching');
 
@@ -675,6 +681,8 @@ export function useScanWatchFolder() {
 /* ================================================================== settings & providers */
 
 export const useSettings = () => useQuery({ queryKey: qk.settings, queryFn: () => api.get<AppSettings>('/settings') });
+
+export const useTrash = () => useQuery({ queryKey: qk.trash, queryFn: () => api.get<TrashInfo>('/settings/trash') });
 
 export function useUpdateSettings() {
   const qc = useQueryClient();

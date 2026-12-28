@@ -74,7 +74,7 @@ from datetime import datetime
 from pathlib import Path
 
 from schema_app.domain import ConflictPolicy, FileOpPlan, FileOpResult, FolderRename, RenameMode, SidecarMove
-from schema_app.services import hashing
+from schema_app.services import hashing, subtitles
 from schema_app.services import paths as pathsvc
 
 log = logging.getLogger(__name__)
@@ -421,6 +421,37 @@ def find_sidecars(video: str | Path, extensions: list[str]) -> list[Path]:
     return sorted(found, key=lambda p: p.name.lower())
 
 
+def _find_subs(video: Path, extensions: list[str], taken: Iterable[str]) -> list[tuple[Path, str]]:
+    """Subtitles the release keeps in a ``Subs`` folder next to ``video``, each with its new suffix:
+    files named after the video, everything in a sub-folder named after it, and the loose files when
+    it is the only video there ("Subs/2_English.srt" -> ".en.srt")."""
+    exts = _norm_exts(extensions) & subtitles.SUBTITLE_EXTENSIONS
+    around = _listing(video.parent) if exts else None
+    if around is None:
+        return []
+    used = {t.lower() for t in taken}
+    out: list[tuple[Path, str]] = []
+    for subs in (video.parent / name for d in subtitles.SUBS_DIRS for name, is_dir in around.variants(d) if is_dir):
+        for sc in find_sidecars(subs / video.name, sorted(exts)):
+            suffix = sidecar_suffix(video, sc)
+            if suffix.lower() not in used:
+                used.add(suffix.lower())
+                out.append((sc, suffix))
+        inside = _listing(subs)
+        if inside is None:
+            continue
+        folders = [subs / name for name, is_dir in inside.variants(video.stem) if is_dir]
+        if not folders and not out and _only_video(video.parent, video):
+            folders = [subs]
+        for folder in folders:
+            listing = _listing(folder)
+            names = [n for n in listing.names if Path(n).suffix.lower().lstrip(".") in exts] if listing else []
+            named = subtitles.suffixes(names, used)
+            used.update(s.lower() for s in named.values())
+            out.extend((folder / name, suffix) for name, suffix in named.items())
+    return out
+
+
 def _entry_is_file(entry: os.DirEntry[str]) -> bool:
     try:
         return entry.is_file()
@@ -493,6 +524,23 @@ def _existing_entry(path: Path) -> Path | None:
     return None
 
 
+def _twin(path: Path, src: Path) -> Path | None:
+    """The video of the same name but another extension next to ``path`` ("Show - S01E01.avi" when
+    "Show - S01E01.mkv" arrives), or None. Media servers list the two as duplicates, so for every
+    policy but "keep both" it occupies the destination just like the exact name would."""
+    if not _is_video_name(path.name):
+        return None
+    listing = _listing(path.parent)
+    if listing is None:
+        return None
+    for ext in sorted(VIDEO_EXTENSIONS):
+        for name, is_dir in listing.variants(f"{path.stem}.{ext}"):
+            twin = path.parent / name
+            if not is_dir and not _samefile(twin, src):
+                return twin
+    return None
+
+
 def _dir_variant(folder: Path, name: str) -> str | None:
     """Real name of the sub-folder of ``folder`` matching ``name`` ignoring case / normalisation."""
     listing = _listing(folder)
@@ -528,9 +576,11 @@ def _reuse_folder_names(dst: Path) -> Path:
     return current / dst.name
 
 
-def _conflict_with(src: Path, dst: Path, mode: RenameMode, *, deep: bool = True) -> tuple[str, Path | None]:
+def _conflict_with(src: Path, dst: Path, mode: RenameMode, *, deep: bool = True, twins: bool = False
+                   ) -> tuple[str, Path | None]:  # fmt: skip
     """(conflict state, entry occupying the destination): see :func:`_detect_conflict`.
 
+    ``twins``: a video of that name with another extension occupies it too (:func:`_twin`).
     ``deep`` compares an equal-sized occupant byte for byte (:func:`_identical`), which reads both
     files whole; only execution does that, once. Planning uses :func:`_looks_identical`."""
     if str(src) == str(dst):
@@ -540,7 +590,8 @@ def _conflict_with(src: Path, dst: Path, mode: RenameMode, *, deep: bool = True)
         return ("none", None) if mode is RenameMode.MOVE else ("same_file", dst)
     existing = _existing_entry(dst)
     if existing is None:
-        return "none", None
+        twin = _twin(dst, src) if twins else None
+        return ("exists", twin) if twin is not None else ("none", None)
     if existing != dst and existing.name == src.name and _samefile(existing.parent, src.parent):
         # Case-sensitive FS: the only variant is the source itself ("movie.mkv" -> "Movie.mkv").
         return ("none", None) if mode is RenameMode.MOVE else ("same_file", existing)
@@ -669,7 +720,7 @@ def _looks_identical(a: Path, b: Path) -> bool:
     return same
 
 
-def _detect_conflict(src: Path, dst: Path, mode: RenameMode, *, deep: bool = True) -> str:
+def _detect_conflict(src: Path, dst: Path, mode: RenameMode, *, deep: bool = True, twins: bool = False) -> str:
     """Conflict state right now: "none", "exists" or "same_file".
 
     "same_file" covers the identical path, a hardlink/inode match, and (as FileBot does) an existing
@@ -678,7 +729,7 @@ def _detect_conflict(src: Path, dst: Path, mode: RenameMode, *, deep: bool = Tru
     destination ("exists"), except when it is the source itself (a case-only rename).
     ``deep=False`` (planning) only compares size and the first and last MiB.
     """
-    return _conflict_with(src, dst, mode, deep=deep)[0]
+    return _conflict_with(src, dst, mode, deep=deep, twins=twins)[0]
 
 
 # --------------------------------------------------------------------------- folders
@@ -829,14 +880,17 @@ def plan_operation(
     folder = folder_rename_target(src, dst, protected) if rename_folder and mode in _FOLDER_MODES else None
     sidecars: list[SidecarMove] = []
     if sidecar_extensions:
-        for sc in find_sidecars(src, sidecar_extensions):
-            sc_dst = _sidecar_destination(dst, sidecar_suffix(src, sc))
+        found = [(sc, sidecar_suffix(src, sc)) for sc in find_sidecars(src, sidecar_extensions)]
+        if not _same_path(src.parent, dst.parent) and folder is None:  # a video leaving its folder takes them along
+            found += _find_subs(src, sidecar_extensions, [suffix for _, suffix in found])
+        for sc, suffix in found:
+            sc_dst = _sidecar_destination(dst, suffix)
             if str(sc_dst) != str(sc):
                 sidecars.append(SidecarMove(source=str(sc), destination=str(sc_dst)))
     # Planning never reads whole files: an equal-sized destination is compared by its first and last
     # MiB here; execute() does the one full byte compare.
     if folder is None:
-        conflict = _detect_conflict(src, dst, mode, deep=False)
+        conflict = _detect_conflict(src, dst, mode, deep=False, twins=policy is not ConflictPolicy.INDEX)
     else:
         # The file only changes its name inside the renamed folder, and the folder moves even when
         # the name is already right.
@@ -859,8 +913,10 @@ def plan_operation(
 
 def existing_destination(destination: str | Path) -> str | None:
     """The file already occupying ``destination`` as :func:`plan_operation` sees it (existing folder
-    spellings reused, case / normalisation variants of the name included), or None."""
-    entry = _existing_entry(_reuse_folder_names(_abs(destination)))
+    spellings reused, case / normalisation variants of the name and the same name with another video
+    extension included), or None."""
+    path = _reuse_folder_names(_abs(destination))
+    entry = _existing_entry(path) or _twin(path, path)
     return None if entry is None else str(entry)
 
 
@@ -1299,6 +1355,26 @@ def _rmdir(folder: Path) -> None:
     _forget_listings(folder)
 
 
+def _remove_empty_parents(folder: Path, roots: list[str], guarded: Iterable[str]) -> list[str]:
+    """Remove ``folder`` if it is empty, then each parent that is now empty, up to the first folder
+    that is protected (:func:`_is_protected`) or outside ``roots``."""
+    removed: list[str] = []
+    while (
+        folder.parent != folder
+        and not os.path.islink(folder)
+        and pathsvc.is_within(folder, roots)
+        and not _is_protected(folder, guarded)
+    ):
+        try:
+            _rmdir(folder)
+        except OSError:
+            break
+        log.info("removed empty folder %s", folder)
+        removed.append(str(folder))
+        folder = folder.parent
+    return removed
+
+
 def _remove_dirs_if_empty(dirs: list[Path]) -> None:
     for d in reversed(dirs):
         try:
@@ -1439,8 +1515,8 @@ def _restore_from_trash(
             entries = [(Path(i["original"]), Path(i["trashed"])) for i in data.get("items", [])]
         except (OSError, ValueError, KeyError, TypeError) as exc:
             log.warning("unreadable trash manifest %s: %s", manifest_path, exc)
-    if not entries:
-        entries = [(destination, trashed_main)]
+    if not entries:  # the replaced file may have had another extension than its replacement
+        entries = [(destination.with_name(destination.stem + trashed_main.suffix), trashed_main)]
     # The manifest can sit on a user-writable share: only trust entries that are plain files directly
     # inside this trash slot, so an edited manifest (or a symlinked slot) can't make undo move
     # arbitrary files such as /config/schema.db into the library.
@@ -1554,10 +1630,11 @@ def _refuse_data_dir(path: Path, what: str, *, follow: bool) -> None:
 class _Execution:
     """One plan, executed step by step with compensations recorded in a :class:`_Txn`."""
 
-    def __init__(self, plan: FileOpPlan, roots: list[str], trash_dir: Path | None) -> None:
+    def __init__(self, plan: FileOpPlan, roots: list[str], trash_dir: Path | None, *, twins: bool = True) -> None:
         self.plan = plan
         self.mode = RenameMode(plan.mode)
         self.policy = ConflictPolicy(plan.policy)
+        self.twins = twins and self.policy is not ConflictPolicy.INDEX  # see _twin
         self.src = _abs(plan.source)
         self.dst = _abs(plan.destination)
         self.roots = [r for r in (roots or []) if r and str(r).strip()]
@@ -1593,8 +1670,10 @@ class _Execution:
         def taken(path: Path) -> bool:
             return os.path.lexists(path) or (listing is not None and bool(listing.variants(path.name)))
 
+        # Media servers group "Movie (2019)/Movie (2019) - <label>" as versions of one movie.
+        versions = pathsvc.fold_name(stem).startswith(pathsvc.fold_name(dst.parent.name))
         for n in range(1, MAX_INDEX + 1):
-            marker = f" ({n})"
+            marker = f" - Version {n + 1}" if versions else f" ({n})"
             base = pathsvc.fit_component(stem + ext, reserve=len(marker.encode()))
             base_stem = base[: len(base) - len(ext)] if ext and base.endswith(ext) else Path(base).stem
             candidate = dst.parent / f"{base_stem}{marker}{ext}"
@@ -1628,6 +1707,8 @@ class _Execution:
                 return outcome
         outcome = self._transfer(txn)
         if self.plan.remove_empty_dirs and mode is RenameMode.MOVE and not outcome.already_done:
+            for folder in sorted({u.src.parent for u in outcome.units}, key=lambda p: len(str(p)), reverse=True):
+                self._remove_subs_dirs(folder)
             outcome.removed_dirs = self._remove_empty_dirs()
         return outcome
 
@@ -1700,26 +1781,20 @@ class _Execution:
                 outcome.dest_mtime_ns = os.stat(outcome.destination).st_mtime_ns
         return outcome
 
+    def _remove_subs_dirs(self, folder: Path) -> None:
+        """Remove the ``Subs`` folders the move emptied, so they don't keep the source folder alive."""
+        while _under(_dir_key(folder), _dir_key(self.src.parent)) and not _is_protected(folder, self.guarded):
+            try:
+                _rmdir(folder)
+            except OSError:
+                return
+            folder = folder.parent
+
     def _remove_empty_dirs(self) -> list[str]:
         """After a move: remove the source folder if the move left it empty, then each parent that is
         now empty, stopping at the first protected folder (:func:`_is_protected`). ``rmdir`` never
         removes a folder that still holds anything, hidden files included."""
-        removed: list[str] = []
-        folder = self.src.parent
-        while (
-            folder.parent != folder
-            and not os.path.islink(folder)
-            and pathsvc.is_within(folder, self.roots)
-            and not _is_protected(folder, self.guarded)
-        ):
-            try:
-                _rmdir(folder)
-            except OSError:
-                break
-            log.info("removed empty folder %s", folder)
-            removed.append(str(folder))
-            folder = folder.parent
-        return removed
+        return _remove_empty_parents(self.src.parent, self.roots, self.guarded)
 
     def _transfer(self, txn: _Txn) -> _Outcome:
         """The plain rename / move / copy / link of the file and its sidecars."""
@@ -1729,7 +1804,7 @@ class _Execution:
 
         dst = self.dst
         displace: list[Path] = []
-        conflict, existing = _conflict_with(src, dst, mode)
+        conflict, existing = _conflict_with(src, dst, mode, twins=self.twins)
         if conflict == "same_file":
             # A case / normalisation variant holding this file is where the file already is.
             done = existing or dst
@@ -2158,9 +2233,10 @@ def execute(plan: FileOpPlan, *, allowed_roots: list[str], trash_dir: Path | Non
 # --------------------------------------------------------------------------- undo
 
 
-def undo(result: FileOpResult, *, allowed_roots: list[str]) -> FileOpResult:
+def undo(result: FileOpResult, *, allowed_roots: list[str], protected_dirs: list[str] | None = None) -> FileOpResult:
     """Reverse a completed operation (move back / delete copy or link), including sidecars.
-    Refuses if the destination changed since (size/mtime mismatch) or the source path is occupied."""
+    Refuses if the destination changed since (size/mtime mismatch) or the source path is occupied.
+    With ``protected_dirs`` the destination folders this leaves empty are removed, up to one of those."""
     started = time.monotonic()
     mode = RenameMode(result.mode)
     base = {"mode": mode, "source": result.destination, "destination": result.source}
@@ -2194,10 +2270,15 @@ def undo(result: FileOpResult, *, allowed_roots: list[str]) -> FileOpResult:
         notes.extend(_restore_from_trash(result.replaced, _abs(result.destination), roots, renamed))
     for note in notes:
         log.warning("undo: %s", note)
+    removed: list[str] = []
+    if protected_dirs is not None:
+        for folder in dict.fromkeys(_abs(p).parent for p in [*(s.destination for s in result.sidecars), result.destination]):
+            removed += _remove_empty_parents(folder, roots, [*roots, *protected_dirs])
     return FileOpResult(
         ok=True,
         bytes=result.bytes,
         verified=verified,
+        removed_dirs=removed,
         sidecars=moved,
         duration_ms=_elapsed_ms(started),
         **base,
@@ -2279,6 +2360,7 @@ def _undo(
             ),
             roots,
             None,
+            twins=False,  # "x.avi" next to the original "x.mkv" is no reason to refuse
         )
         outcome = back.run(txn)
         notes.extend(back.notes)

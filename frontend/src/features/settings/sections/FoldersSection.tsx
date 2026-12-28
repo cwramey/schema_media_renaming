@@ -42,13 +42,15 @@ export function FoldersSection() {
   const scanAll = () => {
     const targets = folders.filter((f) => f.enabled);
     for (const f of targets) {
-      scan.mutate(f.id, {
-        onSuccess: (job) =>
+      // mutateAsync: callbacks passed to mutate() only run for the last of several calls.
+      scan.mutateAsync(f.id).then(
+        (job) =>
           toast.success('Scan started', {
             description: `Existing files in ${f.path} are being matched.`,
             action: { label: 'Open job', onClick: () => navigate(`/jobs/${job.id}`) },
           }),
-      });
+        () => undefined, // the mutation already shows its error
+      );
     }
   };
 
@@ -275,7 +277,7 @@ function WatchFolderBlock({ folder: f, index, many }: { folder: WatchFolderOut; 
         id={`${p}-recursive`}
         width="auto"
         label="Look inside subfolders"
-        help="Most downloads arrive inside their own folder (like the Never After Dark one). Leave this on."
+        help="Most downloads arrive inside their own folder, so leave this on."
       >
         <Switch
           id={`${p}-recursive`}
@@ -431,7 +433,8 @@ function NewFolderBlock({
       <SubHeader
         actions={
           cancellable && (
-            <Button size="sm" variant="ghost" onClick={onDone}>
+            // Pressing Cancel must not blur the field: that would save the folder being cancelled.
+            <Button size="sm" variant="ghost" data-no-commit onMouseDown={(e) => e.preventDefault()} onClick={onDone}>
               Cancel
             </Button>
           )
@@ -452,7 +455,7 @@ function NewFolderBlock({
           browse
           validate={checkPath}
           onCommit={(path) => {
-            if (!path) return;
+            if (!path || busy) return;
             setBusy(true);
             void create({
               path: normalizePath(path),

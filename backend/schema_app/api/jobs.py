@@ -136,6 +136,12 @@ async def jobs_cancel(job_id: int, ctx: CtxDep) -> JobOut:
     return await pipeline_of(ctx).cancel_job(job_id)
 
 
+@router.post("/jobs/{job_id}/undo", response_model=JobOut)
+async def jobs_undo(job_id: int, ctx: CtxDep) -> JobOut:
+    """Put back every file this job renamed, newest first. Runs in the background."""
+    return await pipeline_of(ctx).undo_job(job_id)
+
+
 @router.post("/jobs/{job_id}/rematch", response_model=JobOut)
 async def jobs_rematch(job_id: int, ctx: CtxDep) -> JobOut:
     return await pipeline_of(ctx).rematch_job(job_id)

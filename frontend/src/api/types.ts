@@ -56,6 +56,8 @@ export interface ParsedMedia {
   episodes: number[];
   absolute: number[];
   air_date: DateString | null;
+  /** Database ids found in the name: "[tmdbid-603]" -> { tmdb: "603" }. */
+  ids?: Record<string, string>;
   special: boolean;
   special_title: string | null;
   /** Text after the numbering ("S01E02 - Dia de los Dangerous"); checks the episode number. */
@@ -325,6 +327,7 @@ export type JobStatus =
   | 'review'
   | 'ready'
   | 'executing'
+  | 'undoing'
   | 'completed'
   | 'failed'
   | 'cancelled';
@@ -334,6 +337,7 @@ export const JOB_STATUSES: readonly JobStatus[] = [
   'review',
   'ready',
   'executing',
+  'undoing',
   'completed',
   'failed',
   'cancelled',
@@ -647,6 +651,8 @@ export interface AppSettings {
   /** Move: once a download folder holds nothing Schema still needs, move it (with its .nfo, .jpg,
    * samples and extras) to a holding folder; it is deleted a day later. */
   clean_release_folders: boolean;
+  /** Days a replaced file stays in the trash before it is deleted for good; null = never deleted. */
+  delete_replaced_after_days: number | null;
   /** Watch folders: wait until a whole download folder has been unchanged this many seconds (0 = off). */
   release_quiet_seconds: number;
   sidecar_extensions: string[];
@@ -662,6 +668,13 @@ export interface AppSettings {
   webhook_api_key: string;
   /** "Clear solved problems from Home": 0 = right away, 24 = 1 day, 168 = 7 days, null = never. */
   clear_solved_after_hours: number | null;
+}
+
+/** GET /settings/trash: the replaced files in the trash now. */
+export interface TrashInfo {
+  files: number;
+  bytes: number;
+  oldest: string | null;
 }
 
 export interface ProvidersOut {

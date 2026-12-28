@@ -115,6 +115,8 @@ export default function FormatBuilderPage() {
   const [saveName, setSaveName] = useState('');
   const [saveDefault, setSaveDefault] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** What to do once the user agrees to lose unsaved edits. */
+  const [discard, setDiscard] = useState<(() => void) | null>(null);
   const [importText, setImportText] = useState('');
   const [importedNote, setImportedNote] = useState(false);
   const [tryNames, setTryNames] = useState('');
@@ -137,6 +139,15 @@ export default function FormatBuilderPage() {
 
   const dirty =
     !loadedFrom || loadedFrom.expression !== draft.expression || loadedFrom.name !== draft.name || loadedFrom.kind !== draft.kind;
+
+  // Text nobody has saved yet (an untouched starter or preset is no loss).
+  const unsaved =
+    dirty &&
+    draft.expression.trim() !== '' &&
+    draft.expression !== loadedFrom?.expression &&
+    draft.expression !== STARTER[draft.kind] &&
+    !catalog.data?.presets.some((p) => p.expression === draft.expression);
+  const replaceDraft = (action: () => void) => (unsaved ? setDiscard(() => action) : action());
 
   /* ------------------------------------------------------------------ validation */
   const debounced = useDebounced(draft.expression, 250);
@@ -248,7 +259,7 @@ export default function FormatBuilderPage() {
       description="FileBot-compatible naming formats with live validation. Paste an existing FileBot format to import it."
       width="wide"
       actions={
-        <Button leftIcon={<Plus className="h-4 w-4" />} onClick={newFormat}>
+        <Button leftIcon={<Plus className="h-4 w-4" />} onClick={() => replaceDraft(newFormat)}>
           New format
         </Button>
       }
@@ -270,7 +281,7 @@ export default function FormatBuilderPage() {
                     <button
                       key={f.id}
                       type="button"
-                      onClick={() => loadFormat(f)}
+                      onClick={() => draft.id !== f.id && replaceDraft(() => loadFormat(f))}
                       aria-current={draft.id === f.id ? 'true' : undefined}
                       className={cn(
                         'flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] transition-colors',
@@ -510,10 +521,12 @@ export default function FormatBuilderPage() {
                 presets={catalog.data.presets}
                 kind={draft.kind}
                 current={draft.expression}
-                onPick={(p) => {
-                  setDraft((d) => ({ ...d, expression: p.expression, id: null, builtin: false, is_default: false, name: p.name }));
-                  setLoadedFrom(null);
-                }}
+                onPick={(p) =>
+                  replaceDraft(() => {
+                    setDraft((d) => ({ ...d, expression: p.expression, id: null, builtin: false, is_default: false, name: p.name }));
+                    setLoadedFrom(null);
+                  })
+                }
               />
             ) : catalog.isError ? (
               <ErrorState compact error={catalog.error} onRetry={() => void catalog.refetch()} />
@@ -537,12 +550,14 @@ export default function FormatBuilderPage() {
                 <Button
                   size="sm"
                   disabled={!importText.trim()}
-                  onClick={() => {
-                    setDraft((d) => ({ ...d, expression: importText.trim(), id: null, builtin: false, is_default: false, name: 'Imported from FileBot' }));
-                    setLoadedFrom(null);
-                    setImportedNote(true);
-                    setImportText('');
-                  }}
+                  onClick={() =>
+                    replaceDraft(() => {
+                      setDraft((d) => ({ ...d, expression: importText.trim(), id: null, builtin: false, is_default: false, name: 'Imported from FileBot' }));
+                      setLoadedFrom(null);
+                      setImportedNote(true);
+                      setImportText('');
+                    })
+                  }
                 >
                   Load into editor
                 </Button>
@@ -618,6 +633,19 @@ export default function FormatBuilderPage() {
           )}
         </form>
       </Dialog>
+
+      <ConfirmDialog
+        open={discard !== null}
+        onClose={() => setDiscard(null)}
+        onConfirm={() => {
+          discard?.();
+          setDiscard(null);
+        }}
+        tone="danger"
+        title="Discard your changes?"
+        description={`The edits to “${draft.name}” have not been saved.`}
+        confirmLabel="Discard"
+      />
 
       <ConfirmDialog
         open={confirmDelete}

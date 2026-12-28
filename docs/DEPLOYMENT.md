@@ -191,9 +191,10 @@ With conflict policy **overwrite** (or **upgrade** when the new file wins), the 
   `<folder>/.schema-trash/...` next to the file.
 
 Every trash folder has a `schema-trash.json` manifest (original → trashed path). Undo restores from
-it. Schema never empties the trash: delete old dated folders yourself once you're sure, for example
-`find /mnt/user -path '*/.schema-trash/*' -type d -mtime +30 -prune -exec rm -rf {} +`. Plex,
-Jellyfin and Emby ignore dot-folders.
+it. By default Schema never deletes replaced files. To have it do so, choose a time in **Settings →
+Moving files → Delete replaced files** (`delete_replaced_after_days`): once an hour it deletes the files
+listed in manifests older than that, and nothing else in those folders. Undo can't bring a deleted file
+back. Plex, Jellyfin and Emby ignore dot-folders.
 
 ### Safety guarantees of file operations
 

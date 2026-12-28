@@ -28,13 +28,18 @@ _WEBSITE = re.compile(
 )
 _ID_TAG = re.compile(
     r"[\[\{]\s*(?:tmdb|tvdb|imdb|anidb)(?:id)?\s*[-=]\s*[\w]+\s*[\]\}]|"
-    rf"{B0}(?:tmdb|tvdb|anidb)(?:id)?-\d+{B1}",
+    rf"{B0}(?:tmdb|tvdb|anidb)(?:id)?-\d+{B1}|"
+    rf"[\[\{{\(]\s*tt\d{{7,8}}\s*[\]\}}\)]|{B0}(?:imdb(?:id)?-)?tt\d{{7,8}}{B1}",
     re.IGNORECASE,
 )
+_ID_PARTS = re.compile(r"(?:(tmdb|tvdb|imdb|anidb)(?:id)?\s*[-=]\s*)?(tt\d+|\d+)(?!\w)", re.IGNORECASE)
 _LEAD_BRACKET = re.compile(r"\s*[\[\(]([^\[\]\(\)]+)[\]\)]\s*")
 _BRACKET = re.compile(r"[\[\(\{]([^\[\]\(\)\{\}]*)[\]\)\}]")
 _CRC = re.compile(r"^[0-9A-Fa-f]{8}$")
 _YEAR_ONLY = re.compile(r"^\s*((?:19|20)\d{2})\s*$")
+# "(2000-2004)", "(2019-)", "(2019-present)": the years a show ran; the first one identifies it
+_YEAR_RANGE = re.compile(r"^\s*((?:19|20)\d{2})\s*[-–—]\s*(?:(?:19|20)\d{2}|present|now)?\s*$", re.IGNORECASE)
+_RANGE_DASH = re.compile(r" ?[-–—] ?")
 _COUNTRY = re.compile(r"^(?:US|UK|AU|CA|NZ|IE|JP|KR|DE|FR)$")
 _YEAR = re.compile(rf"{B0}((?:19|20)\d{{2}}){B1}")
 _SAMPLE = re.compile(rf"{B0}sample{B1}", re.IGNORECASE)
@@ -55,6 +60,7 @@ _PACK_WORDS = re.compile(
 )
 _ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10}
 _ALNUM = re.compile(r"[A-Za-z0-9]")
+_LETTER_OR_DIGIT = re.compile(r"[^\W_]")
 _DIGIT = re.compile(r"\d")
 _SPACES = re.compile(r"\s+")
 _EDGE_PUNCT = re.compile(r"^[\s\-–—.,:;~]+|[\s\-–—,:;~]+$")
@@ -100,6 +106,7 @@ class NameInfo:
     title: str | None = None
     year: int | None = None
     paren_year: bool = False
+    range_year: int | None = None  # first year of a "2000-2004" range (``year`` stays None)
     numbering: Numbering | None = None
     tags: TagState = field(default_factory=TagState)
     group: str | None = None
@@ -110,6 +117,7 @@ class NameInfo:
     is_sample: bool = False
     plex_extra: bool = False
     tokens: list[str] = field(default_factory=list)
+    ids: dict[str, str] = field(default_factory=dict)  # "[tmdbid-603]" -> {"tmdb": "603"}
     no_digits: bool = False
     dash_split: tuple[str, str] | None = None
 
@@ -212,6 +220,12 @@ def analyze(stem: str, *, ctx: NumberingContext | None = None) -> NameInfo:
 
     if _P_ID_TAG in live:
         for m in _ID_TAG.finditer(work):
+            parts = _ID_PARTS.search(m.group())
+            if parts:
+                # IMDb ids start with "tt" (and need no label); every other database numbers its entries.
+                source, value = (parts[1] or "imdb").lower(), parts[2].lower()
+                if (source == "imdb") == value.startswith("tt"):
+                    info.ids.setdefault(source, value)
             work = _mask(work, m.start(), m.end())
             masked.append((m.start(), m.end()))
 
@@ -256,6 +270,10 @@ def analyze(stem: str, *, ctx: NumberingContext | None = None) -> NameInfo:
             year_brackets.append((m.start(), m.end()))
             terminators.append((m.start(), m.end()))
             continue
+        rm = _YEAR_RANGE.match(content)
+        if rm:
+            info.range_year = info.range_year or int(rm.group(1))
+            year_brackets.append((m.start(), m.end()))
         if _COUNTRY.match(content) and m.start() > title_start:
             continue
         terminators.append((m.start(), m.end()))
@@ -318,12 +336,18 @@ def analyze(stem: str, *, ctx: NumberingContext | None = None) -> NameInfo:
     ]
     title_end = cut
     year_span: tuple[int, int] | None = None
-    for start, end, value in reversed(years):
-        if _ALNUM.search(work[title_start:start]):
+    for i, (start, end, value) in reversed(list(enumerate(years))):
+        if not _LETTER_OR_DIGIT.search(work[title_start:start]):  # any script: "千と千尋の神隠し.2001"
+            continue
+        prev = years[i - 1] if i else None
+        if prev and prev[2] < value and _RANGE_DASH.fullmatch(work[prev[1]:start]) \
+                and _LETTER_OR_DIGIT.search(work[title_start:prev[0]]):  # fmt: skip
+            info.range_year = prev[2]  # "Show.2000-2004.S01-S03"
+            title_end, year_span = prev[0], (prev[0], end)
+        else:
             info.year = value
-            title_end = start
-            year_span = (start, end)
-            break
+            title_end, year_span = start, (start, end)
+        break
     if info.year is None and paren_years:
         info.year = paren_years[0][1]
         info.paren_year = True
@@ -370,6 +394,8 @@ def analyze(stem: str, *, ctx: NumberingContext | None = None) -> NameInfo:
                 terminators.append((gm.start(), gm.end("g")))
 
     info.title = clean_title(text[title_start:title_end]) if title_end > title_start else None
+    if info.ids and _ID_TAG.fullmatch(text[title_start:title_end].strip()):
+        info.title = None  # "tt0113277.mkv": the id is all there is
 
     # episode title: text between the numbering and the next tag/bracket/group
     # ("Show S05 The Internet is Coming" has one too, but "Show S01 Complete" does not)

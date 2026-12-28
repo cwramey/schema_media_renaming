@@ -122,3 +122,23 @@ async def test_healthcheck_forces_login(tvdb, api) -> None:
     await tvdb.healthcheck()
     await tvdb.healthcheck()
     assert login.call_count == 2
+
+
+async def test_movie_details_use_the_chosen_language(tvdb, api) -> None:
+    api.post("/login").mock(return_value=httpx.Response(200, json=DATA["login"]))
+    record = {"id": 501, "name": "ガラスの港", "year": "2014", "aliases": [{"language": "fra", "name": "Port de verre"}],
+              "translations": {"nameTranslations": [{"language": "fra", "name": "Port de verre"},
+                                                    {"language": "eng", "name": "Glass Harbour"}]}}  # fmt: skip
+    api.get("/movies/501/extended").mock(return_value=httpx.Response(200, json={"data": record}))
+    movie = await tvdb.get_movie("501")
+    assert (movie.title, movie.original_title, movie.year) == ("Glass Harbour", "ガラスの港", 2014)
+    assert movie.aliases == ["ガラスの港", "Port de verre"]
+
+
+async def test_lookup_by_shared_id_tells_movies_from_series(tvdb, api) -> None:
+    api.post("/login").mock(return_value=httpx.Response(200, json={"data": {"token": "t"}}))
+    hits = {"data": [{"series": {"id": 71}}, {"movie": {"id": 190}}]}
+    api.get("/search/remoteid/tt0113277").mock(return_value=httpx.Response(200, json=hits))
+    assert await tvdb.lookup_series_id("imdb", "tt0113277") == "71"
+    assert await tvdb.lookup_movie_id("imdb", "tt0113277") == "190"
+    assert await tvdb.lookup_movie_id("anidb", "1") is None

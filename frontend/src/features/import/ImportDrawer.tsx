@@ -19,6 +19,7 @@ import {
   Switch,
   Textarea,
 } from '@/components/ui';
+import { withPasted } from './entries';
 import { FileBrowser } from './FileBrowser';
 
 type KindChoice = MediaKind | 'auto';
@@ -80,12 +81,17 @@ function ImportDrawerOpen({ onClose }: { onClose: () => void }) {
     });
 
   const addPasted = () => {
-    const lines = paste
-      .split(/\r?\n/)
-      .map((l) => l.trim().replace(/^["']|["']$/g, ''))
-      .filter(Boolean);
-    setSelected((cur) => [...cur, ...lines.filter((l) => !cur.includes(l))]);
+    setSelected((cur) => withPasted(cur, paste));
     setPaste('');
+  };
+  // Pasted paths count even when "Add paths" was never pressed.
+  const sources = useMemo(() => withPasted(selected, paste), [selected, paste]);
+
+  const pickKind = (next: KindChoice) => {
+    setKind(next);
+    // A movie format must not stay picked (unseen) for a TV import.
+    const picked = formats.data?.find((f) => String(f.id) === formatId);
+    if (picked && next !== 'auto' && picked.kind !== next) setFormatId('default');
   };
 
   const defaultMode = settings.data?.default_mode ?? 'move';
@@ -107,10 +113,10 @@ function ImportDrawerOpen({ onClose }: { onClose: () => void }) {
   }, [settings.data]);
 
   const submit = () => {
-    if (selected.length === 0) return;
+    if (sources.length === 0) return;
     create.mutate(
       {
-        paths: selected,
+        paths: sources,
         kind: kind === 'auto' ? null : kind,
         mode: mode === 'default' ? null : mode,
         format_id: formatId === 'default' ? null : Number(formatId),
@@ -135,11 +141,11 @@ function ImportDrawerOpen({ onClose }: { onClose: () => void }) {
           size="lg"
           block
           leftIcon={<Play className="h-4 w-4" />}
-          disabled={selected.length === 0}
+          disabled={sources.length === 0}
           loading={create.isPending}
           onClick={submit}
         >
-          {selected.length === 0 ? 'Select files or folders' : `Match ${selected.length} source${selected.length === 1 ? '' : 's'}`}
+          {sources.length === 0 ? 'Select files or folders' : `Match ${sources.length} source${sources.length === 1 ? '' : 's'}`}
         </Button>
       }
     >
@@ -222,7 +228,7 @@ function ImportDrawerOpen({ onClose }: { onClose: () => void }) {
             <Field label="Media kind" hint="Auto lets Schema decide per file.">
               <Select<KindChoice>
                 value={kind}
-                onChange={setKind}
+                onChange={pickKind}
                 options={[
                   { value: 'auto', label: 'Auto-detect' },
                   { value: 'movie', label: 'Movies' },

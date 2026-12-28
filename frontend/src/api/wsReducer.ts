@@ -23,7 +23,7 @@ import type {
   WsMessage,
 } from './types';
 
-export const ACTIVE_JOB_STATUSES: readonly JobStatus[] = ['queued', 'matching', 'review', 'ready', 'executing'];
+export const ACTIVE_JOB_STATUSES: readonly JobStatus[] = ['queued', 'matching', 'review', 'ready', 'executing', 'undoing'];
 export const isActiveJob = (status: JobStatus) => ACTIVE_JOB_STATUSES.includes(status);
 
 /* ------------------------------------------------------------------ generic list helpers */

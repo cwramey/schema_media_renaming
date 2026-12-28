@@ -16,16 +16,16 @@ from typing import Any, Literal
 from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.orm import Session
 
-from schema_app.api_models import HistoryEntry, HistoryPage, ItemStatus, JobStatus
+from schema_app.api_models import HistoryEntry, HistoryPage, ItemStatus
 from schema_app.db import UTCDateTime
 from schema_app.models import Job, JobItem, Operation
 from schema_app.services.home import ITEM_COLUMNS, ItemFacts, friendly_error, item_facts, newest_rows
-from schema_app.services.jobs import ApiError, search_clause
+from schema_app.services.jobs import ACTIVE_JOB_STATUSES, ApiError, search_clause
 
 HistoryFilter = Literal["all", "moved", "skipped", "problems"]
 HISTORY_MAX = 200
 RANK_OP, RANK_ITEM = 0, 1
-ACTIVE_JOBS = (JobStatus.QUEUED.value, JobStatus.MATCHING.value, JobStatus.EXECUTING.value)
+ACTIVE_JOBS = tuple(s.value for s in ACTIVE_JOB_STATUSES)
 
 
 def _cursor(ts: datetime, rank: int, ident: int) -> str:

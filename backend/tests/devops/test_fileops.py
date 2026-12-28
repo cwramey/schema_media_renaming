@@ -1404,3 +1404,162 @@ def test_exdev_on_one_device_is_reported_once(
                          allowed_roots=roots)  # fmt: skip
         assert result.ok, result.error
     assert len([r for r in caplog.records if "full copies" in r.getMessage()]) == 1
+
+
+# --------------------------------------------------------------------------- same name, other extension
+
+
+def test_other_extension_is_replaced_only_by_an_upgrade_and_undo_restores_it(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    """2026-12-23: a 540p .mp4 pack was filed next to the .mkv episodes already in the library."""
+    src = make_file(lib["downloads"] / "a.mkv", b"incoming-2160p")
+    dst, old = lib["library"] / "Show - S01E01.mkv", make_file(lib["library"] / "Show - S01E01.avi", b"existing-480p")
+    assert fileops.existing_destination(dst) == str(old)
+
+    def plan(incoming: int, existing: int) -> FileOpPlan:
+        out = plan_operation(src, dst, RenameMode.MOVE, ConflictPolicy.UPGRADE, incoming_rank=incoming, existing_rank=existing)
+        assert out.conflict == "exists"  # the preview says so too
+        return out
+
+    worse = execute(plan(1000, 2000), allowed_roots=roots, trash_dir=lib["trash"])
+    assert not worse.ok and worse.skipped and "better quality" in (worse.error or "")
+    assert src.exists() and old.exists() and not dst.exists()
+
+    better = execute(plan(2000, 1000), allowed_roots=roots, trash_dir=lib["trash"])
+    assert better.ok, better.error
+    assert dst.read_bytes() == b"incoming-2160p" and not old.exists()
+    assert Path(better.replaced or "").read_bytes() == b"existing-480p"
+
+    back = undo(better, allowed_roots=roots)
+    assert back.ok and src.read_bytes() == b"incoming-2160p"
+    assert old.read_bytes() == b"existing-480p" and not dst.exists()
+
+
+def test_replaced_file_keeps_its_extension_without_a_trash_manifest(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    src = make_file(lib["downloads"] / "a.mkv", b"new")
+    old = make_file(lib["library"] / "Movie (2019).avi", b"old")
+    result = execute(plan_operation(src, lib["library"] / "Movie (2019).mkv", RenameMode.MOVE, ConflictPolicy.OVERWRITE),
+                     allowed_roots=roots, trash_dir=lib["trash"])  # fmt: skip
+    assert result.ok
+    (Path(result.replaced or "").parent / fileops.TRASH_MANIFEST).unlink()
+    assert undo(result, allowed_roots=roots).ok and old.read_bytes() == b"old"
+
+
+@pytest.mark.parametrize("policy", [ConflictPolicy.SKIP, ConflictPolicy.FAIL])
+def test_other_extension_blocks_skip_and_fail(
+    policy: ConflictPolicy, lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    src = make_file(lib["downloads"] / "a.mkv", b"new")
+    old = make_file(lib["library"] / "Movie (2019).mp4", b"old")
+    result = execute(plan_operation(src, lib["library"] / "Movie (2019).mkv", RenameMode.MOVE, policy), allowed_roots=roots)
+    assert not result.ok and src.exists() and old.read_bytes() == b"old"
+
+
+def test_other_extension_is_kept_by_the_keep_both_policy(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    src = make_file(lib["downloads"] / "a.mkv", b"new")
+    old = make_file(lib["library"] / "Movie (2019).mp4", b"old")
+    make_file(lib["library"] / "Movie (2019).en.srt", b"subtitle")  # not a video: never a conflict for it
+    plan = plan_operation(src, lib["library"] / "Movie (2019).mkv", RenameMode.MOVE, ConflictPolicy.INDEX)
+    result = execute(plan, allowed_roots=roots)
+    assert plan.conflict == "none" and result.ok
+    assert Path(result.destination).name == "Movie (2019).mkv" and old.exists()
+
+
+def test_undo_ignores_a_neighbour_with_another_extension(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    src = make_file(lib["downloads"] / "a.mkv", b"mkv")
+    make_file(lib["downloads"] / "a.avi", b"avi")
+    result = execute(plan_operation(src, lib["library"] / "A.mkv", RenameMode.MOVE, ConflictPolicy.SKIP), allowed_roots=roots)
+    assert result.ok and undo(result, allowed_roots=roots).ok and src.read_bytes() == b"mkv"
+
+
+# --------------------------------------------------------------------------- Subs folders
+
+
+def _move(src: Path, dst: Path, roots: list[str], **kwargs) -> FileOpResult:
+    plan = plan_operation(src, dst, RenameMode.MOVE, ConflictPolicy.SKIP, sidecar_extensions=SUBS,
+                          remove_empty_dirs=True, protected_dirs=roots, **kwargs)  # fmt: skip
+    result = execute(plan, allowed_roots=roots)
+    assert result.ok, result.error
+    assert sorted(s.source for s in plan.sidecars) == sorted(s.source for s in result.sidecars)  # the preview was right
+    return result
+
+
+def test_subs_folder_of_a_movie_comes_along_and_undo_puts_it_back(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    folder = lib["downloads"] / "Film.2010.1080p-GRP"
+    src = make_file(folder / "Film.2010.1080p-GRP.mkv", b"video")
+    make_file(folder / "Film.2010.1080p-GRP.en.srt", b"next to it")
+    names = ["2_English.srt", "SDH.eng.HI.srt", "Brazilian.por.srt", "4_French.idx", "4_French.sub", "readme.txt"]
+    for name in names:
+        make_file(folder / "Subs" / name, name.encode())
+    result = _move(src, lib["library"] / "Film (2010)" / "Film (2010).mkv", roots)
+    moved = {Path(s.source).name: Path(s.destination).name for s in result.sidecars}
+    assert moved == {
+        "Film.2010.1080p-GRP.en.srt": "Film (2010).en.srt",
+        "2_English.srt": "Film (2010).2.en.srt",
+        "SDH.eng.HI.srt": "Film (2010).en.sdh.srt",
+        "Brazilian.por.srt": "Film (2010).pt-BR.srt",
+        "4_French.idx": "Film (2010).fr.idx",
+        "4_French.sub": "Film (2010).fr.sub",
+    }
+    assert [p.name for p in (folder / "Subs").iterdir()] == ["readme.txt"]
+    assert undo(result, allowed_roots=roots).ok
+    assert sorted(p.name for p in (folder / "Subs").iterdir()) == sorted(names) and src.exists()
+
+
+def test_subs_folder_of_a_season_pack_is_split_by_episode(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    pack = lib["downloads"] / "Show.S01.1080p-RARBG"
+    for n in (1, 2):
+        make_file(pack / f"Show.S01E0{n}.1080p-RARBG.mp4", b"video%d" % n)
+        make_file(pack / "Subs" / f"Show.S01E0{n}.1080p-RARBG" / "2_English.srt", b"episode %d" % n)
+    make_file(pack / "Subs" / "English.srt", b"whose is this?")
+    for n in (1, 2):
+        dst = lib["library"] / "Show" / "Season 01" / f"Show - S01E0{n}.mp4"
+        result = _move(pack / f"Show.S01E0{n}.1080p-RARBG.mp4", dst, roots)
+        assert [Path(s.destination).name for s in result.sidecars] == [f"Show - S01E0{n}.en.srt"]
+        assert dst.with_name(f"Show - S01E0{n}.en.srt").read_bytes() == b"episode %d" % n
+    assert [str(p.relative_to(pack)) for p in pack.rglob("*")] == ["Subs", os.path.join("Subs", "English.srt")]
+
+
+def test_emptied_subs_folder_does_not_keep_the_download_folder(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    folder = lib["downloads"] / "Film.2010"
+    src = make_file(folder / "Film.2010.mkv", b"video")
+    make_file(folder / "subs" / "English.srt", b"sub")
+    result = _move(src, lib["library"] / "Film (2010)" / "Film (2010).mkv", roots)
+    assert not folder.exists() and lib["downloads"].exists()
+    assert undo(result, allowed_roots=roots).ok and (folder / "subs" / "English.srt").exists()
+
+
+def test_long_name_keeps_its_subtitles_attached(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    """The subtitle used to be cut shorter than the video, and media servers no longer linked it."""
+    src = make_file(lib["downloads"] / "x.mkv", b"video")
+    make_file(lib["downloads"] / "x.pt-BR.forced.srt", b"sub")
+    name = paths.sanitize_relative_path("L" * 300 + ".mkv")
+    result = _move(src, lib["library"] / name, roots)
+    video, subtitle = Path(result.destination), Path(result.sidecars[0].destination)
+    assert subtitle.name == video.stem + ".pt-BR.forced.srt"
+
+
+def test_index_in_a_movie_folder_makes_a_version_media_servers_group(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    folder = lib["library"] / "Film (2010)"
+    make_file(folder / "Film (2010).mkv", b"first")
+    for n in (2, 3):
+        src = make_file(lib["downloads"] / f"{n}.mkv", b"copy %d" % n)
+        plan = plan_operation(src, folder / "Film (2010).mkv", RenameMode.MOVE, ConflictPolicy.INDEX)
+        assert Path(execute(plan, allowed_roots=roots).destination).name == f"Film (2010) - Version {n}.mkv"

@@ -51,7 +51,7 @@ from schema_app.core import parser as parser_mod
 from schema_app.db import utcnow
 from schema_app.domain import ProviderStatus
 from schema_app.models import Event, HomeDismissal, Job, JobItem, Operation, WatchFolder, card_kind
-from schema_app.services.jobs import already_handled, watch_folder_out
+from schema_app.services.jobs import ACTIVE_JOB_STATUSES, already_handled, watch_folder_out
 
 NEEDS_YOU_MAX = 50
 EVENT_SCAN = 200  # newest error events looked at for event cards
@@ -59,7 +59,8 @@ RENAMING_MAX = 20
 LIBRARY_RECENT = 12
 DISMISSAL_RETENTION = timedelta(days=90)
 
-ACTIVE_JOBS = (JobStatus.QUEUED.value, JobStatus.MATCHING.value, JobStatus.EXECUTING.value)
+ACTIVE_JOBS = tuple(s.value for s in ACTIVE_JOB_STATUSES)
+RENAMING_JOBS = tuple(s for s in ACTIVE_JOBS if s != JobStatus.UNDOING.value)
 SOLVED_ITEM_STATUSES = (ItemStatus.DONE.value, ItemStatus.SKIPPED.value)
 CATEGORY_LABELS = {
     "job": "Import",
@@ -248,6 +249,11 @@ def item_reason(fact: ItemFacts) -> tuple[str, str, HomeAction | None]:
         reason = (f"The episode title in the file name doesn't match {fact.full_title or cand}"
                   if cand else "The episode title in the file name doesn't match the episode number")  # fmt: skip
         return "episode_mismatch", reason, None
+    if _has(w, "episode_unlisted"):
+        reason = f"{cand} doesn't list an episode for this date yet. Schema would use the date in the name."
+        return "low_confidence", reason, HomeAction(label="Use the date", action="approve") if runnable else None
+    if _has(w, "id_mismatch"):
+        return "low_confidence", f"The database ID in the name belongs to another title than {cand}", None
     if _has(w, "low_confidence"):
         pct = round(fact.confidence * 100)
         reason = f"Not sure this is {cand} ({pct}% match)"
@@ -490,7 +496,7 @@ RENAMING_STATUSES = (ItemStatus.EXECUTING.value, ItemStatus.PENDING.value, ItemS
 def _renaming(session: Session) -> list[RenamingCard]:
     """Executing items first, then by job and id. Each (active job, status) is read in id order from
     the ``(job_id, status)`` index with a limit: a 50k-item job never gets sorted as a whole."""
-    progress = dict(session.execute(select(Job.id, Job.progress).where(Job.status.in_(ACTIVE_JOBS))).all())
+    progress = dict(session.execute(select(Job.id, Job.progress).where(Job.status.in_(RENAMING_JOBS))).all())
     rows: list[Any] = []
     for job_id in sorted(progress):
         for status in RENAMING_STATUSES:

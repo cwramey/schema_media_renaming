@@ -31,6 +31,27 @@ CASES: list[tuple[str, dict]] = [
     ("show.s02e05-06.hdtv.mkv", {"title": "Show", "season": 2, "episodes": [5, 6]}),
     ("Show.Name.S01E01E02E03.mkv", {"episodes": [1, 2, 3]}),
     ("Show.Name.S01E01-E04.mkv", {"episodes": [1, 2, 3, 4]}),
+    ("Show.Name.S01E01-S01E02.1080p.mkv", {"episodes": [1, 2], "episode_title": None}),
+    ("Show.Name.S01E01.S01E02.1080p.mkv", {"episodes": [1, 2], "episode_title": None}),
+    ("Show Name S01E01 & E02 - Two Parter.mkv", {"episodes": [1, 2], "episode_title": "Two Parter"}),
+    ("Show Name S01E01 - E03.mkv", {"episodes": [1, 2, 3]}),
+    ("Show.Name.S01E01.S02E02.mkv", {"season": 1, "episodes": [1]}),
+    # half episodes are extras: never filed as (or over) the whole-numbered episode
+    ("Show Name S01E05.5.mkv", {"season": 0, "episodes": [], "special": True, "special_title": "Episode 5.5"}),
+    ("[SubsPlease] Show Name - 12.5 (1080p) [ABCD1234].mkv",
+     {"title": "Show Name", "season": 0, "episodes": [], "absolute": [], "special_title": "Episode 12.5"}),
+    ("Show.Name.S01E05.5.Days.Later.720p.mkv", {"season": 1, "episodes": [5], "episode_title": "5 Days Later"}),
+    ("Show.Name.S01E05.5.1.AAC.mkv", {"season": 1, "episodes": [5], "special": False}),
+    # year ranges: the first year identifies the show
+    ("Black Books (2000-2004) S01-S03 540p/Series 1/Black Books_S01E02_Manny_s First Day.mp4",
+     {"title": "Black Books", "year": 2000, "season": 1, "episodes": [2]}),
+    ("Black.Books.2000-2004.S01-S03/Series 1/Black Books_S01E03.mp4",
+     {"title": "Black Books", "year": 2000, "alt_titles": []}),
+    ("Rocky (1976-2006)/Rocky II.mkv", {"title": "Rocky II", "year": None}),
+    # titles in other scripts keep their year
+    ("千と千尋の神隠し.2001.1080p.BluRay.mkv", {"title": "千と千尋の神隠し", "year": 2001, "kind": MediaKind.MOVIE}),
+    # a generic file name says nothing: the folder names the movie
+    ("The Matrix (1999) [tmdbid-603]/movie.mkv", {"title": "The Matrix", "year": 1999, "alt_titles": []}),
     ("Show.Name.S01E05v2.mkv", {"episodes": [5], "version": 2}),
     ("Show.Name.S01.E02.720p.mkv", {"season": 1, "episodes": [2]}),
     ("Show Name S01 E02 720p.mkv", {"title": "Show Name", "season": 1, "episodes": [2]}),

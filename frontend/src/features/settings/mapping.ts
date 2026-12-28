@@ -2,7 +2,7 @@
  * Pure mappings between the Settings page's friendly controls and the stored settings values.
  * Kept free of React so they can be unit tested (mapping.test.ts).
  */
-import type { ConflictPolicy, FormatOut, FormatPreset, MediaKind, RenameMode } from '@/api/types';
+import type { ConflictPolicy, FormatOut, FormatPreset, MediaKind, RenameMode, TrashInfo } from '@/api/types';
 
 export type EditKind = Exclude<MediaKind, 'unknown'>;
 export const EDIT_KINDS: readonly EditKind[] = ['movie', 'series', 'anime'];
@@ -83,7 +83,7 @@ export const CLEAR_SOLVED_PRESETS: PresetOption<number | null>[] = [
 export const CLEAR_SOLVED_DEFAULT = 24;
 
 export function formatHours(h: number): string {
-  if (h % 24 === 0 && h >= 24) return `After ${h / 24} days`;
+  if (h % 24 === 0 && h >= 24) return `After ${h / 24} day${h === 24 ? '' : 's'}`;
   return `After ${h} hour${h === 1 ? '' : 's'}`;
 }
 
@@ -94,6 +94,30 @@ export const clearSolvedOptions = (hours: number | null | undefined) =>
     (a, b) => a === b,
     (v) => (v === null ? 'Never' : `${formatHours(v)} (custom)`),
   );
+
+/* delete_replaced_after_days */
+
+export const DELETE_REPLACED_PRESETS: PresetOption<number | null>[] = [
+  { key: 'never', label: 'Never', value: null },
+  { key: '7', label: 'After 7 days', value: 7 },
+  { key: '30', label: 'After 30 days', value: 30 },
+  { key: '90', label: 'After 90 days', value: 90 },
+];
+
+export const deleteReplacedOptions = (days: number | null | undefined) =>
+  withCustom(
+    DELETE_REPLACED_PRESETS,
+    days ?? null,
+    (a, b) => a === b,
+    (v) => `${formatHours((v ?? 0) * 24)} (custom)`,
+  );
+
+/** Whether choosing `days` deletes something that is in the trash already (also when that isn't known). */
+export function deletesReplacedNow(days: number | null, trash: TrashInfo | undefined, now = Date.now()): boolean {
+  if (days === null) return false;
+  if (!trash) return true;
+  return trash.files > 0 && (trash.oldest === null || now - Date.parse(trash.oldest) >= days * 86_400_000);
+}
 
 /* ------------------------------------------------------------------ radio cards */
 
@@ -125,7 +149,7 @@ export const CONFLICT_CARDS: { value: ConflictPolicy; label: string; description
     label: 'Keep the better one',
     description: 'Replace the old file only if the new one is higher quality (resolution, codec, HDR).',
   },
-  { value: 'overwrite', label: 'Always replace', description: 'The new file wins every time. The old one is deleted.' },
+  { value: 'overwrite', label: 'Always replace', description: 'The new file wins every time. The old one goes to the trash.' },
   { value: 'index', label: 'Keep both', description: 'Adds a number to the new file, like "Movie (2026) (2).mkv".' },
   { value: 'fail', label: 'Stop with an error', description: 'Mark the file as failed and do nothing else.' },
 ];

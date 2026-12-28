@@ -61,6 +61,7 @@ class JobStatus(StrEnum):
     REVIEW = "review"  # matching finished; at least one item awaits a human
     READY = "ready"  # matching finished; everything is approved/skipped, waiting for execute
     EXECUTING = "executing"
+    UNDOING = "undoing"  # POST /jobs/{id}/undo: putting the job's files back
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -362,6 +363,9 @@ class AppSettings(BaseModel):
     # move: once every video of a download folder is moved (or skipped as a sample / extra), move the
     # folder with its leftovers (.nfo, .jpg, extras, samples) to .schema-trash/leftovers for a day.
     clean_release_folders: bool = True
+    # Files the overwrite / upgrade policies replaced: days they stay in the trash (and undo can restore
+    # them) before they are deleted for good. None = they are never deleted.
+    delete_replaced_after_days: int | None = Field(default=None, ge=1, le=3650)
     # watch folders: wait until a whole download folder has been unchanged this long (0 = off).
     release_quiet_seconds: int = Field(default=120, ge=0, le=3600)
     sidecar_extensions: list[str] = Field(
@@ -390,6 +394,14 @@ class AppSettings(BaseModel):
     # "Clear solved problems from Home": hours a solved problem (or a stale error event) stays on the
     # Home board. 0 = right away, 24 = 1 day, 168 = 7 days, None = never.
     clear_solved_after_hours: int | None = Field(default=24, ge=0, le=8760)
+
+
+class TrashOut(BaseModel):
+    """GET /api/settings/trash: the replaced files that are in the trash now."""
+
+    files: int = 0
+    bytes: int = 0
+    oldest: datetime | None = None
 
 
 class ProvidersOut(BaseModel):

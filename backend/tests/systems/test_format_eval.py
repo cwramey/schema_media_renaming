@@ -230,6 +230,18 @@ def test_empty_components_are_dropped() -> None:
     assert render("{n}/{t}/{y}", n="Name", y=2019) == "Name/2019"
 
 
+def test_brackets_around_a_missing_value_are_dropped() -> None:
+    assert render("{n} ({y})/{n} [{y}] - {t}", n="Show", t="Pilot") == "Show/Show - Pilot"
+    assert render("{n} ({y})/{t}", n="Show", t="Pilot", y=2019) == "Show (2019)/Pilot"
+    assert render("{t} (US)/{n}", n="Show", t="Pilot") == "Pilot (US)/Show"
+
+
+def test_empty_file_name_is_an_error_not_the_folder_name() -> None:
+    """"{n}/{t}" of an episode without a title used to become "Show.mkv" in the library root."""
+    with pytest.raises(FormatEvalError, match="file name part"):
+        render("{n}/{t}", n="Show")
+
+
 def test_extension_suffix_is_appended() -> None:
     assert render("{n}", ext=".mkv", n="Movie.") == "Movie.mkv"
 

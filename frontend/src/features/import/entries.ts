@@ -24,3 +24,9 @@ export function filterEntries(sorted: readonly ListedEntry[], text: string): FsE
   for (const it of sorted) if (!needle || it.lower.includes(needle)) out.push(it.entry);
   return out;
 }
+
+/** `selected` plus the paths pasted one per line (quotes dropped, each path once). */
+export function withPasted(selected: readonly string[], text: string): string[] {
+  const lines = text.split(/\r?\n/).map((l) => l.trim().replace(/^["']|["']$/g, ''));
+  return [...new Set([...selected, ...lines.filter(Boolean)])];
+}

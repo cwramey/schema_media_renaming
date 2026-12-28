@@ -71,6 +71,7 @@ export const qk = {
   },
   watchFolders: ['watch-folders'] as const,
   settings: ['settings'] as const,
+  trash: ['settings', 'trash'] as const,
   apiKey: ['settings', 'api-key'] as const,
   providers: ['providers'] as const,
   events: {

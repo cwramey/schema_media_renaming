@@ -123,11 +123,17 @@ class TraktProvider(HttpProvider):
         await self.http.request("GET", "genres/movies", headers=self._headers())
 
     async def lookup_series_id(self, source: str, value: str) -> str | None:
+        return await self._lookup("show", source, value)
+
+    async def lookup_movie_id(self, source: str, value: str) -> str | None:
+        return await self._lookup("movie", source, value)
+
+    async def _lookup(self, kind: str, source: str, value: str) -> str | None:
         if source not in ("tvdb", "tmdb", "imdb") or not value:
             return None
-        data = await self._get(f"search/{source}/{value}", {"type": "show"}, ttl=TTL_DETAILS)
+        data = await self._get(f"search/{source}/{value}", {"type": kind}, ttl=TTL_DETAILS)
         for hit in data or []:
-            trakt_id = ((hit.get("show") or {}).get("ids") or {}).get("trakt")
+            trakt_id = ((hit.get(kind) or {}).get("ids") or {}).get("trakt")
             if trakt_id:
                 return str(trakt_id)
         return None

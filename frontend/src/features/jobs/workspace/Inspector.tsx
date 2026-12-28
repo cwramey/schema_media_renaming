@@ -45,7 +45,7 @@ export interface InspectorProps {
   searchRef?: Ref<HTMLInputElement>;
 }
 
-/** Right-hand inspector for one item (SPEC §9.3). */
+/** Right-hand inspector for one item (SPEC §9.3). Give it `key={item.id}`: the forms start from the item. */
 export function Inspector({ item, searchRef }: InspectorProps) {
   const update = useUpdateItem();
   const rematch = useRematchItem();
@@ -56,7 +56,7 @@ export function Inspector({ item, searchRef }: InspectorProps) {
 
   /* ---------------- destination */
   const [dest, setDest] = useState(item.proposed_path ?? '');
-  useEffect(() => setDest(item.proposed_path ?? ''), [item.id, item.proposed_path]);
+  useEffect(() => setDest(item.proposed_path ?? ''), [item.proposed_path]);
   const destDirty = dest.trim() !== (item.proposed_path ?? '') && dest.trim().length > 0;
 
   /* ---------------- search */
@@ -73,19 +73,6 @@ export function Inspector({ item, searchRef }: InspectorProps) {
   const [episodes, setEpisodes] = useState(p.episodes.join(', '));
   const [absolute, setAbsolute] = useState(p.absolute.join(', '));
   const [order, setOrder] = useState<EpisodeOrder>(current?.episode_order ?? (p.absolute.length && !p.episodes.length ? 'absolute' : 'aired'));
-
-  useEffect(() => {
-    // Reset per-item form state when the inspected item changes.
-    setQuery(item.parsed.title ?? '');
-    setYear(item.parsed.year ? String(item.parsed.year) : '');
-    const k: MediaKind = item.parsed.kind === 'unknown' ? 'series' : item.parsed.kind;
-    setSearchKind(k);
-    setOvKind(k);
-    setSeason(item.parsed.season !== null ? String(item.parsed.season) : '');
-    setEpisodes(item.parsed.episodes.join(', '));
-    setAbsolute(item.parsed.absolute.join(', '));
-    setResults(null);
-  }, [item.id, item.parsed]);
 
   const providerOptions = [
     { value: 'any', label: 'Any provider' },

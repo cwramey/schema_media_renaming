@@ -74,6 +74,9 @@ def _as_bindings(bindings: Bindings | Mapping[str, Any]) -> Bindings:
     return Bindings.from_dict(bindings)
 
 
+_EMPTY_BRACKETS = re.compile(r"\s*(?:\(\s*\)|\[\s*\])\s*")
+
+
 class Template:
     """A compiled format. Immutable and thread-safe; cached by :func:`compile_format`."""
 
@@ -126,15 +129,13 @@ class Template:
                 0,
                 len(self.expression),
             )
-        components: list[str] = []
-        for part in text.split("/"):
-            if not part.strip():
-                continue
-            cleaned = _paths.sanitize_component(part)
-            if cleaned:
-                components.append(cleaned)
+        # "({y})" of a title without a year: the brackets around an empty value go with it
+        parts = [_paths.sanitize_component(_EMPTY_BRACKETS.sub(" ", part)) for part in text.split("/")]
+        components = [part for part in parts if part]
         if not components:
             raise FormatEvalError("Format produced an empty path", 0, len(self.expression))
+        if not parts[-1]:  # would name the file after its folder, one level too high
+            raise FormatEvalError("The file name part of the format came out empty", 0, len(self.expression))
         try:
             return _paths.sanitize_relative_path("/".join(components) + suffix)
         except ValueError as exc:

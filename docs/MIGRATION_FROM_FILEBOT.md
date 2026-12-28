@@ -20,7 +20,7 @@ you used.**
 | Preview | AMC renames immediately (fire and forget) | Every job, automated ones too, shows *original → parsed → proposed path*; low-confidence items wait in **Review** |
 | License | Required for every real rename, and even for `--action test` in a headless container; verified online | None. Nothing to renew, nothing that can fail at 3 a.m. |
 | Formats | Groovy scripts with full JVM, file and network access | FileBot-compatible expression subset in a sandbox (no file or network access), with live validation |
-| History | `history.xml` in the app folder | Operation journal in SQLite with per-operation **undo** from the UI |
+| History | `history.xml` in the app folder | Operation journal in SQLite with per-file and per-job **undo** from the UI |
 | Media servers | Plex/Jellyfin/Emby/Kodi refresh lives in the AMC script | Built-in Plex/Jellyfin/Emby refresh of only the touched folders (Kodi: planned) |
 | Data folder | FileBot's app folder (license, history, cache) | `/config`: `schema.db`, cache, trash, `secret.key` |
 
@@ -80,7 +80,7 @@ options. Look up the ones your setup passes (usually in the container's AMC cust
 | `--conflict skip` (FileBot's default) | Conflict policy **skip** (item goes to Review with `destination_exists`) |
 | `--conflict replace` / `override` | **overwrite**. The old file goes to the trash, as FileBot does |
 | `--conflict auto` | **upgrade** (see §5.2 for the ranking) |
-| `--conflict index` | **index** (`Name (1).mkv`, not FileBot's `Name.1.mkv`) |
+| `--conflict index` | **index** (`Name (1).mkv`, or `Name - Version 2.mkv` in the movie's own folder, not FileBot's `Name.1.mkv`) |
 | `--conflict fail` | **fail** |
 | `--output /output` | **Library roots** per kind (movie / series / anime) |
 | `--def movieFormat=…` / `seriesFormat=…` / `animeFormat=…` | **Formats**: import each into the Format builder and set it as the default for its kind (§7) |
@@ -128,7 +128,8 @@ failed step (for example a subtitle that can't move) rolls back the steps before
   mtime within 2 s and identical bytes. Schema treats a byte-identical destination (or a hardlink
   of the same file) as *already done* and leaves both untouched, whatever the policy. It compares
   sizes first and reads the content only when they match; it doesn't require matching mtimes.
-* **replace → overwrite.** Both move the old file to a trash folder instead of deleting it.
+* **replace → overwrite.** Both move the old file to a trash folder instead of deleting it (Schema can
+  delete it after a number of days: **Settings → Moving files → Delete replaced files**).
   Schema's trash is `/config/trash/<date>/…` when that's on the same disk, otherwise
   `<library root>/.schema-trash/…` on the media's own disk (no 40 GB copies into app data). Undo
   restores it.
@@ -138,8 +139,9 @@ failed step (for example a subtitle that can't move) rolls back the steps before
   PROPER/REPACK and bit depth. On a tie the larger file wins, and the result says so. **The codec is
   not ranked**, so an x265 file doesn't beat an x264 file of the same resolution and source.
 * **index.** FileBot: `Name.1.ext` … `Name.99.ext`. Schema: `Name (1).ext`, `Name (2).ext` … (Plex
-  reads that as the same title; FileBot's style looks like a part number). Sidecars follow the
-  indexed name.
+  reads that as the same title; FileBot's style looks like a part number). In a movie's own folder it
+  is `Name - Version 2.ext`, which Jellyfin, Emby and Plex group as versions of one movie. Sidecars
+  follow the indexed name.
 
 ### 5.3 Folder watching
 

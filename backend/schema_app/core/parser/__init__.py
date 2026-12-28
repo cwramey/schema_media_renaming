@@ -37,7 +37,7 @@ from ._rules import (
     VIDEO_EXTENSIONS,
 )
 
-__all__ = ["parse", "clear_caches", "VIDEO_EXTENSIONS"]
+__all__ = ["parse", "clear_caches", "season_of_folder", "VIDEO_EXTENSIONS"]
 
 # --------------------------------------------------------------------------- folder vocab
 
@@ -80,6 +80,8 @@ _EXT_LIKE = re.compile(r"[a-z][a-z0-9]{1,3}")
 _NUMBER_LIKE = re.compile(r"[a-z]?\d+[a-z]?")
 _SXE_LIKE = re.compile(r"s\d+e\d+")
 _GARBAGE_TITLE = re.compile(r"^(?:vts[ _]\d+[ _]\d+|\d+|[0-9a-f]{16,}|[A-Za-z0-9]{20,})$", re.IGNORECASE)
+# "The Matrix (1999)/movie.mkv": the folder names it, the file doesn't
+_GENERIC_STEM = re.compile(r"^(?:movie|video|film|main|feature|main (?:movie|feature)|full movie)$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -94,6 +96,7 @@ class FolderContext:
     is_extra: bool = False
     part: int | None = None
     disk: bool = False
+    ids: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))  # "Show [tvdbid-81189]"
     votes: Mapping[str, int] = field(
         default_factory=lambda: MappingProxyType({"series": 0, "movie": 0, "anime": 0})
     )
@@ -112,6 +115,7 @@ def _cached_folder_context(folders: tuple[str, ...]) -> FolderContext:
     year: int | None = None
     movie_folder = is_sample = is_extra = disk = False
     part: int | None = None
+    ids: dict[str, str] = {}
     votes = {"series": 0, "movie": 0, "anime": 0}
     title_search = True
     for depth, raw in enumerate(reversed(folders)):
@@ -159,10 +163,12 @@ def _cached_folder_context(folders: tuple[str, ...]) -> FolderContext:
             continue
         info = analyze(name)
         if not info.title or _GARBAGE_TITLE.match(info.title):
+            ids = info.ids
             title_search = False
             continue
         title = info.title
-        year = info.year
+        ids = info.ids
+        year = info.year or info.range_year
         num = info.numbering
         if num is not None and num.season is not None and season is None and not num.absolute:
             season = num.season
@@ -171,8 +177,17 @@ def _cached_folder_context(folders: tuple[str, ...]) -> FolderContext:
         title_search = False
     return FolderContext(
         season=season, title=title, year=year, movie_folder=movie_folder, is_sample=is_sample,
-        is_extra=is_extra, part=part, disk=disk, votes=MappingProxyType(votes),
+        is_extra=is_extra, part=part, disk=disk, ids=MappingProxyType(ids), votes=MappingProxyType(votes),
     )
+
+
+def season_of_folder(name: str) -> int | None:
+    """The season a folder is for when its name says nothing else ("Season 2", "Series 1", "S03",
+    "Specials" -> 0), else None."""
+    if _SPECIALS_FOLDER.match(name):
+        return 0
+    m = _SEASON_FOLDER.match(name)
+    return int(m.group(1) or m.group(2)) if m else None
 
 
 @lru_cache(maxsize=256)
@@ -372,16 +387,19 @@ def parse(path: str | PurePath) -> ParsedMedia:
 
     title = info.title
     alt_titles: list[str] = []
-    year = info.year
+    year = info.year or (info.range_year if num is not None else None)
     folder_title = fctx.title
-    title_from_folder = False
+    title_from_folder = same = False
 
-    if not title or _GARBAGE_TITLE.match(title) or (fctx.disk and folder_title):
+    nameless = num is None and info.year is None and bool(title) and bool(_GENERIC_STEM.match(title or ""))
+    if not title or nameless or _GARBAGE_TITLE.match(title) or (fctx.disk and folder_title):
         if folder_title:
             title = folder_title
             title_from_folder = True
             if year is None:
                 year = fctx.year
+        elif nameless and fctx.ids:
+            title = None
     elif folder_title:
         same = normalize_title(folder_title) == normalize_title(title)
         if not same:
@@ -407,7 +425,7 @@ def parse(path: str | PurePath) -> ParsedMedia:
         if num.kind == "season" and fctx.season is not None and season is None:
             season = fctx.season
         if special:
-            special_title = info.episode_title
+            special_title = info.episode_title or (f"Episode {num.half}" if num.half else None)
     elif fctx.season is not None:
         season = fctx.season
         special = fctx.season == 0
@@ -424,6 +442,12 @@ def parse(path: str | PurePath) -> ParsedMedia:
 
     if title and alt_titles:
         alt_titles = [a for a in dict.fromkeys(alt_titles) if a and a != title]
+
+    ids = info.ids
+    if num is not None:  # an episode: its show's folder knows the show best
+        ids = {**ids, **fctx.ids}
+    elif same or title_from_folder or fctx.movie_folder or not title:  # not the folder of a collection
+        ids = {**fctx.ids, **ids}
 
     kind, confidence = _vote(info, fctx, has_title=bool(title))
     if title_from_folder:
@@ -447,6 +471,7 @@ def parse(path: str | PurePath) -> ParsedMedia:
         episodes=episodes,
         absolute=absolute,
         air_date=air_date,
+        ids=ids,
         special=special,
         special_title=special_title,
         episode_title=episode_title,

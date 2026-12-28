@@ -290,7 +290,7 @@ export function buildItems(): JobItemOut[] {
         series('fixtures', '900021', 'Harbor Lights', 2021, 0.79, [], 'series', ['title similarity 100%', 'season 2 does not exist −0.20']),
       ],
       relOut: 'Harbor Lights (2008)/Season 02/Harbor Lights - S02E05 - Undertow.mkv',
-      warnings: ['ambiguous'],
+      warnings: ['ambiguous_match'],
     }),
     item('The.Late.Hour.with.Sam.Reyes.2024.03.04.720p.WEB.h264-SPAMnEGGS.mkv', {
       kind: 'series', title: 'The Late Hour with Sam Reyes', air_date: '2024-03-04', release_group: 'SPAMnEGGS',
@@ -451,6 +451,7 @@ export const settings: AppSettings = {
   rename_folders_in_place: true,
   remove_empty_source_folders: true,
   clean_release_folders: true,
+  delete_replaced_after_days: null,
   release_quiet_seconds: 120,
   clear_solved_after_hours: 24,
   sidecar_extensions: ['srt', 'ass', 'ssa', 'sub', 'idx', 'sup', 'vtt', 'nfo'],

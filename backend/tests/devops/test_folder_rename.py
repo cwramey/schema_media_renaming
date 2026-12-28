@@ -144,7 +144,7 @@ def test_existing_destination_file_applies_the_conflict_policy(media, make_file)
     assert not result.ok and result.skipped
     assert src.exists() and old_dir.is_dir() and dst.read_bytes() == b"older copy"
     _, indexed = _run(media, src, dst, policy=ConflictPolicy.INDEX)
-    assert indexed.ok and Path(indexed.destination).name == "Alien (1979) (1).mkv"
+    assert indexed.ok and Path(indexed.destination).name == "Alien (1979) - Version 2.mkv"
 
 
 @pytest.mark.parametrize("mode", [RenameMode.COPY, RenameMode.HARDLINK, RenameMode.SYMLINK, RenameMode.KEEPLINK])
@@ -237,6 +237,30 @@ def test_undo_recreates_removed_folders(media, make_file) -> None:
     assert result.removed_dirs == [str(folder)]
     assert undo(result, allowed_roots=media.roots).ok
     assert src.exists()
+
+
+def test_undo_removes_the_library_folders_it_empties(media, make_file) -> None:
+    season = media.movies / "Show (2020)" / "Season 01"
+    results = []
+    for n in (1, 2):
+        src = make_file(media.downloads / "pack" / f"Show.S01E0{n}.mkv", b"x" * n)
+        make_file(src.with_suffix(".en.srt"), b"subs")
+        results.append(_run(media, src, season / f"Show - S01E0{n}.mkv")[1])
+    protected = [str(media.movies)]
+    assert undo(results[0], allowed_roots=media.roots, protected_dirs=protected).removed_dirs == []
+    assert (season / "Show - S01E02.mkv").exists()  # still holds the other episode
+    make_file(media.movies / "Show (2020)" / "poster.jpg", b"img")
+    assert undo(results[1], allowed_roots=media.roots, protected_dirs=protected).removed_dirs == [str(season)]
+    assert (media.movies / "Show (2020)" / "poster.jpg").exists()  # not empty: kept
+
+
+def test_undo_never_removes_the_library_itself(media, make_file) -> None:
+    src = make_file(media.downloads / "pack" / "X.2000.mkv")
+    keep = make_file(media.downloads / "pack" / "other.txt")
+    _, result = _run(media, src, media.movies / "X (2000)" / "X (2000).mkv")
+    back = undo(result, allowed_roots=media.roots, protected_dirs=[str(media.movies)])
+    assert back.removed_dirs == [str(media.movies / "X (2000)")]
+    assert media.movies.is_dir() and src.exists() and keep.exists()
 
 
 def test_undo_puts_a_replaced_sidecar_back_in_the_original_folder(media, make_file) -> None:

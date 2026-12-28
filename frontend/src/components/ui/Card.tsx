@@ -63,11 +63,13 @@ export function EmptyState({ title, description, action, className, compact, ico
 export function ErrorState({
   error,
   onRetry,
+  retryLabel = 'Retry',
   title = 'Could not load this',
   compact,
 }: {
   error: unknown;
   onRetry?: () => void;
+  retryLabel?: string;
   title?: string;
   compact?: boolean;
 }) {
@@ -85,7 +87,7 @@ export function ErrorState({
       action={
         onRetry && (
           <Button size="sm" leftIcon={<RotateCw className="h-3.5 w-3.5" />} onClick={onRetry}>
-            Retry
+            {retryLabel}
           </Button>
         )
       }
