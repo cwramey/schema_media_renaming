@@ -53,6 +53,14 @@ def test_the_name_says_what_the_file_holds(tagged) -> None:
     assert _films(tagged) == ["Film (2010) [1080p x265 DDP].mkv"]
 
 
+def test_a_title_picked_by_hand_gets_the_tag_too(tagged) -> None:
+    """Nothing matched, so the file wasn't read until the title was picked."""
+    [item] = tagged.create_job(tagged.touch("Unknown.2010.mkv", b"1080p x265 DDP"))["items"]
+    assert "no_match" in item["warnings"] and item["proposed_path"] is None
+    picked = tagged.client.patch(f"/api/items/{item['id']}", json={"selected_candidate_id": "tmdb:movie:777"}).json()
+    assert Path(picked["proposed_path"]).name == "Picked Movie (2001) [1080p x265 DDP].mkv"
+
+
 def test_a_later_copy_in_another_quality_still_asks(tagged) -> None:
     _run(tagged, tagged.touch("a/Film.2010.mkv", b"1080p x264 AC3"))
     job = _run(tagged, tagged.touch("b/Film.2010.mkv", b"2160p x265 TrueHD"))

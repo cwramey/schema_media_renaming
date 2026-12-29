@@ -13,13 +13,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import DateTime, Engine, create_engine, event, text
+from sqlalchemy import Connection, DateTime, Engine, create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.types import TypeDecorator
 
 log = logging.getLogger("schema.db")
 
-SCHEMA_VERSION = 6  # PRAGMA user_version; bump together with a migration step in Database.init()
+SCHEMA_VERSION = 7  # PRAGMA user_version; bump together with a migration step in Database.init()
 
 CACHE_KIB = 8192  # page cache per connection (default is 2 MiB)
 MMAP_BYTES = 256 * 1024 * 1024  # reads served from the OS page cache instead of copied into each connection
@@ -84,6 +84,21 @@ def make_engine(path: Path | str) -> Engine:
     return engine
 
 
+def _drop_jellyfin_ids(conn: Connection) -> None:
+    """v7: the Jellyfin preset lost its "[tmdbid-…]" folder tag. Saved formats that are exactly the old
+    preset (with or without the quality tag) follow it; anything edited by hand stays as it is."""
+    from schema_app.core.format.presets import preset_expression, with_quality
+    from schema_app.domain import MediaKind
+
+    for kind in (MediaKind.MOVIE, MediaKind.SERIES, MediaKind.ANIME):
+        old, new = (preset_expression("jellyfin", kind, ids=ids) for ids in (True, False))
+        for before, after in ((old, new), (with_quality(old), with_quality(new))):
+            conn.execute(
+                text("UPDATE formats SET expression = :after WHERE kind = :kind AND trim(expression) = :before"),
+                {"after": after, "before": before, "kind": kind.value},
+            )
+
+
 class Database:
     """Owns the engine and the session factory."""
 
@@ -128,6 +143,8 @@ class Database:
                 # covered by (status, updated_at) and (source_path, status, updated_at)
                 conn.execute(text("DROP INDEX IF EXISTS ix_job_items_status"))
                 conn.execute(text("DROP INDEX IF EXISTS ix_job_items_source_path"))
+            if 0 < current < 7:
+                _drop_jellyfin_ids(conn)
             if current < SCHEMA_VERSION:
                 # v2, v5, v6: indexes added to existing tables (create_all only creates them with new tables).
                 # By name: SQLAlchemy's checkfirst can't see expression indexes and would create them twice.

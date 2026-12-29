@@ -59,7 +59,11 @@ def _regular_file(path: str) -> bool:
         return False
 
 
-def probe(path: str | Path, *, timeout: float = 20.0) -> ProbeInfo | None:
+# mediainfo reads through an MKV with dozens of subtitle tracks: up to 20 s for a 4K film on a busy NAS disk.
+PROBE_TIMEOUT = 90.0
+
+
+def probe(path: str | Path, *, timeout: float = PROBE_TIMEOUT) -> ProbeInfo | None:
     """Blocking. Returns None when no backend is installed or the file is unreadable/not media
     (anything but a regular file is never handed to the tools)."""
     target = os.fspath(path)

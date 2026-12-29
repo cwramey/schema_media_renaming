@@ -2637,6 +2637,7 @@ class Pipeline:
             work.confidence = max(work.confidence, chosen.score)
             work.manual = True
             work.warnings = [w for w in work.warnings if w not in _CHOICE_WARNINGS]
+            await self._probe_all([work], settings)  # a file without a match wasn't read yet
             if update.proposed_path is None:
                 work.path_overridden = False
             changed = True

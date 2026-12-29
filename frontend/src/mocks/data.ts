@@ -526,7 +526,7 @@ const QUALITY_TAG = "{vc ? ' [' + [vf, vc, ac].join(' ') + ']' : ''}";
 const PRESETS: Omit<FormatPreset, 'expression_with_quality'>[] = [
   { id: 'plex-series', name: 'Plex', kind: 'series', expression: '{plex}', description: 'Plex TV naming with Specials folder' },
   { id: 'plex-id-series', name: 'Plex + IDs', kind: 'series', expression: '{plex.id}', description: 'Adds {tvdb-ID} to the show folder' },
-  { id: 'jellyfin-series', name: 'Jellyfin', kind: 'series', expression: '{jellyfin}', description: 'Season 00 for specials, [tvdbid-ID]' },
+  { id: 'jellyfin-series', name: 'Jellyfin', kind: 'series', expression: '{jellyfin}', description: 'Season 00 for specials' },
   { id: 'kodi-series', name: 'Kodi', kind: 'series', expression: '{kodi}', description: 'Season {s} folders' },
   { id: 'plex-movie', name: 'Plex', kind: 'movie', expression: '{plex}', description: '{ny}/{ny}' },
   { id: 'emby-movie', name: 'Emby', kind: 'movie', expression: '{emby}', description: '[tmdbid=ID]' },

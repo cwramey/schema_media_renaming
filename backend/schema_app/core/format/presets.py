@@ -95,7 +95,7 @@ _KIND_LABEL = {MediaKind.MOVIE: "movies", MediaKind.SERIES: "series", MediaKind.
 _PRESET_FAMILIES: list[tuple[str, str, str, bool, str, str]] = [
     ("plex", "Plex", "plex", False, "{plex}", "Plex naming standard."),
     ("plex-ids", "Plex + IDs", "plex", True, "{plex.id}", "Plex naming with {tmdb-…}/{tvdb-…} id tags for exact matching."),
-    ("jellyfin", "Jellyfin", "jellyfin", True, "{jellyfin.id}", "Jellyfin naming with [tmdbid-…]/[tvdbid-…] tags; specials in Season 00."),
+    ("jellyfin", "Jellyfin", "jellyfin", False, "{jellyfin}", "Jellyfin naming; specials in Season 00."),
     ("emby", "Emby", "emby", True, "{emby.id}", "Emby naming with [tmdbid=…]/[tvdbid=…] tags; specials in Season 00."),
     ("kodi", "Kodi", "kodi", False, "{kodi}", "Kodi naming with unpadded 'Season 1' folders."),
 ]

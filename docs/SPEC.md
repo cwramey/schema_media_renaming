@@ -613,7 +613,7 @@ FileBot names unless marked *(Schema)*.
 Preset shapes:
 * Plex movie `{ny}/{ny}` (`.id` adds ` {tmdb-ID}` to both).
 * Plex series `{n} ({y})/Season {s.pad(2)}/{n} ({y}) - {s00e00} - {t}`, using `Specials` for season 0 (`.id` adds ` {tvdb-ID}` to the folder).
-* Jellyfin: same, with ` [tmdbid-ID]`/` [tvdbid-ID]` and `Season 00` for specials.
+* Jellyfin: same, with `Season 00` for specials (`.id` adds ` [tmdbid-ID]`/` [tvdbid-ID]` to the folder).
 * Emby uses `[tmdbid=ID]`.
 * Kodi uses ` {tmdb=ID}` and unpadded `Season {s}`.
 
@@ -622,7 +622,7 @@ Seeded formats (editable copies; builtins read-only):
 * movie: `{ny}/{ny}{' - ' + edition}{' - pt' + pi}`
 * series: `{n} ({y})/{special ? 'Specials' : 'Season ' + s.pad(2)}/{n} - {s00e00}{' - ' + t}`
 * anime: `{n}/{special ? 'Specials' : 'Season ' + s.pad(2)}/{n} - {s00e00}{' - ' + t}`
-* Presets: Plex, Plex+IDs, Jellyfin, Emby, Kodi for each kind, plus "Anime absolute" `{n}/{n} - {any{absolute.pad(3)}{s00e00}}{' - ' + t}`.
+* Presets: Plex, Plex+IDs, Jellyfin (without IDs), Emby (with IDs), Kodi for each kind, plus "Anime absolute" `{n}/{n} - {any{absolute.pad(3)}{s00e00}}{' - ' + t}`.
 
 When two items in one batch render to the same destination, append ` - {vf}` plus ` Remux` / ` HDR` as needed (Plex multi-version convention). If they still collide, fall back to the conflict policy.
 

@@ -135,7 +135,7 @@ const withTags = <T extends { expression: string }>(presets: T[]) => presets.map
 
 describe('naming preset detection', () => {
   const presets = withTags([
-    { id: 'jellyfin-movie', kind: 'movie' as const, expression: '{ny} [tmdbid-{tmdbid}]/{ny}' },
+    { id: 'jellyfin-movie', kind: 'movie' as const, expression: '{ny}/{ny} jellyfin' },
     { id: 'plex-movie', kind: 'movie' as const, expression: '{ny}/{ny}' },
     { id: 'default-movie', kind: 'movie' as const, expression: "{ny}/{ny}{' - ' + edition}" },
     { id: 'plex-series', kind: 'series' as const, expression: '{ny}/Season {s}/{ny} - {s00e00}' },
@@ -157,7 +157,7 @@ describe('naming preset detection', () => {
 
   it('recognises preset expressions, ignoring stray whitespace', () => {
     expect(film('{ny}/{ny}')).toBe('plex');
-    expect(film('  {ny} [tmdbid-{tmdbid}]/{ny}\n')).toBe('jellyfin');
+    expect(film('  {ny}/{ny}  jellyfin\n')).toBe('jellyfin');
     expect(anime('{n}/{n} - {absolute}')).toBe('anime-absolute');
     expect(anime('{n}/{n} - {s00e00}')).toBe('anime');
   });

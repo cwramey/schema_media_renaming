@@ -175,6 +175,14 @@ def test_preset_expression_matches_its_binding(preset_id: str) -> None:
         assert expr_template.render(bindings) == binding_template.render(bindings), item.source
 
 
+@pytest.mark.parametrize("kind", ["movie", "series", "anime"])
+def test_jellyfin_folders_carry_no_ids(kind: str) -> None:
+    preset = get_preset(f"jellyfin-{kind}")
+    for expression in (preset.expression, preset.expression_with_quality):
+        for item in samples_for(preset.kind):
+            assert "id-" not in compile_format(expression).render(item.bindings()), item.source
+
+
 def test_every_preset_validates_cleanly() -> None:
     for preset in PRESETS:
         assert [i for i in validate(preset.expression, preset.kind) if i.severity == "error"] == [], preset.id

@@ -91,7 +91,40 @@ def test_database_v1_upgrade_adds_indexes(tmp_path):
     assert {"ix_operations_item", "ix_job_items_status_updated", "ix_operations_status_mode", "ix_events_job",
             "ix_operations_history"} <= names
     assert "session_epoch" in columns
-    assert db.user_version() == SCHEMA_VERSION == 6
+    assert db.user_version() == SCHEMA_VERSION == 7
+    db.dispose()
+
+
+def test_database_v6_upgrade_takes_ids_out_of_the_jellyfin_formats(tmp_path):
+    """Written out as saved by v6: the stored text is what has to be recognised."""
+    movie = "{ny}{any{' [tmdbid-' + tmdbid + ']'}{' [imdbid-' + imdbid + ']'}}/{ny}{' - ' + edition}%s{' - pt' + pi}"
+    show = ("{ny}{any{db != 'tmdb' ? ' [tvdbid-' + tvdbid + ']' : null}{' [tmdbid-' + tmdbid + ']'}{' [tvdbid-' + tvdbid + ']'}}"
+            "/{'Season ' + s.pad(2)}/{ny} - {s00e00}{' - ' + t}%s")  # fmt: skip
+    tag = "{vc ? ' [' + [vf, vc, ac].join(' ') + ']' : ''}"
+    new_show = "{ny}/{'Season ' + s.pad(2)}/{ny} - {s00e00}{' - ' + t}"
+    by_hand = "Films/" + movie % ""
+    db = Database(tmp_path / "schema.db")
+    db.init()
+    rows = [("movie", movie % tag), ("movie", movie % ""), ("series", show % tag), ("anime", show % ""), ("movie", by_hand)]
+    with db.engine.begin() as conn:
+        for kind, expression in rows:
+            conn.execute(
+                text("INSERT INTO formats (name, kind, expression, is_default, builtin, created_at, updated_at) "
+                     "VALUES ('x', :kind, :expression, 1, 0, '2026-01-01', '2026-01-01')"),
+                {"kind": kind, "expression": expression},
+            )  # fmt: skip
+        conn.execute(text("PRAGMA user_version = 6"))
+    db.init()
+    with db.engine.connect() as conn:
+        after = [row[0] for row in conn.execute(text("SELECT expression FROM formats ORDER BY id"))]
+    assert after == [
+        "{ny}/{ny}{' - ' + edition}" + tag + "{' - pt' + pi}",
+        "{ny}/{ny}{' - ' + edition}{' - pt' + pi}",
+        new_show + tag,
+        new_show,
+        by_hand,
+    ]
+    assert db.user_version() == SCHEMA_VERSION
     db.dispose()
 
 

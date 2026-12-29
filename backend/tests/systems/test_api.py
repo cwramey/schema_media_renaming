@@ -612,7 +612,7 @@ def test_v2_database_upgrade_adds_session_epoch(tmp_path):
     with db.engine.connect() as conn:
         columns = {row[1]: row for row in conn.execute(text("PRAGMA table_info(users)"))}
     assert "session_epoch" in columns and columns["session_epoch"][3] == 1  # NOT NULL
-    assert db.user_version() == SCHEMA_VERSION == 6
+    assert db.user_version() == SCHEMA_VERSION == 7
     with db.session() as session:
         assert session.scalar(select(User)).session_epoch == 0
     db.init()  # idempotent

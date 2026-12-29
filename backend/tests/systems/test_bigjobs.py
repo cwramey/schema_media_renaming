@@ -468,7 +468,7 @@ def test_v5_database_upgrade_moves_candidates_out_of_job_items(tmp_path):
     db.init()
     # The v5 database was copied before the upgrade touched it, once.
     backup = db.backup_path()
-    assert backup is not None and backup.name.endswith(".pre-v6.bak") and backup.exists()
+    assert backup is not None and backup.name.endswith(f".pre-v{SCHEMA_VERSION}.bak") and backup.exists()
     import sqlite3
 
     old = sqlite3.connect(str(backup))
@@ -489,7 +489,7 @@ def test_v5_database_upgrade_moves_candidates_out_of_job_items(tmp_path):
     assert "candidates" not in columns and "probe" not in columns and {"chosen", "search_text", "undone"} <= columns
     assert "ix_job_items_status" not in indexes and "ix_job_items_source_path" not in indexes
     assert {"ix_job_items_attention", "ix_job_items_search", "ix_operations_history"} <= indexes
-    assert db.user_version() == SCHEMA_VERSION == 6
+    assert db.user_version() == SCHEMA_VERSION == 7
     with db.session() as session:
         side = {d.item_id: d for d in session.scalars(select(JobItemCandidates))}
         items = {i.id: i for i in session.scalars(select(JobItem))}
