@@ -17,7 +17,7 @@ from functools import lru_cache
 from ._numbering import PATTERNS as NUMBERING_PATTERNS
 from ._numbering import Numbering, NumberingContext, find_numbering
 from ._prefilter import Prefilter
-from ._rules import B0, B1, STRONG_RULES, TAG_WORDS, WEAK_RULES, TagRule, TagState
+from ._rules import B0, B1, FANSUB_GROUPS, STRONG_RULES, TAG_WORDS, WEAK_RULES, TagRule, TagState
 
 _BRACKETS = str.maketrans({"【": "[", "】": "]", "「": "[", "」": "]", "（": "(", "）": ")", "［": "[", "］": "]"})
 
@@ -53,6 +53,9 @@ _PLEX_EXTRA = re.compile(
 _OP_ED = re.compile(r"(?<=\S) +- +(?:NC)?(?:OP|ED)\d{0,2}(?:v\d)?(?= |$|[\[\(])")
 _GROUP_DASH = re.compile(r"-(?P<g>[A-Za-z0-9][A-Za-z0-9.@&+!']{0,29}?)(?P<tail>(?:\s*\[[^\]]*\]|\s*\([^)]*\))*)\s*$")
 _GROUP_BRACKET = re.compile(r"-\s*\[(?P<g>[^\]]{1,30})\]\s*$")
+# "Show - S01E09 - All-Nighter": an ordinary word there ends the title; groups look like "LOL", "NTb", "r00t"
+_TITLE_DASH = re.compile(r"\s+-\s+\S")
+_PLAIN_WORD = re.compile(r"[A-Z]?[a-z']+")
 _WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)?", re.UNICODE)
 _PACK_WORDS = re.compile(
     r"(?:(?:the|complete|full|season|series|collection|pack|box|set|boxset|all|episodes?|uncut|extras?)\s*)+",
@@ -189,6 +192,17 @@ def clean_title(raw: str) -> str | None:
     if t == t.lower() and _LOWER.search(t):
         t = " ".join(w[:1].upper() + w[1:] for w in t.split(" "))
     return t
+
+
+def _ends_episode_title(work: str, num: Numbering | None, dash: re.Match[str], ends: list[tuple[int, int]]) -> bool:
+    """The "-Nighter" of "Show - S01E09 - All-Nighter [1080p]" is no release group: an ordinary word glued
+    to the title after " - ", with no tag between the numbering and it."""
+    word = dash.group("g")
+    if num is None or dash.start() <= num.end or not _PLAIN_WORD.fullmatch(word) or word.lower() in FANSUB_GROUPS:
+        return False
+    if not _TITLE_DASH.match(work, num.end) or work[dash.start() - 1].isspace():
+        return False
+    return not any(num.end <= start < dash.start() for start, _end in ends)
 
 
 def _clean_episode_title(raw: str) -> str | None:
@@ -388,6 +402,7 @@ def analyze(stem: str, *, ctx: NumberingContext | None = None) -> NameInfo:
                 and not _SHORT_NUMBER.fullmatch(g)
                 and not _overlaps(gm.start("g"), gm.end("g"), consumed)
                 and not (num is not None and num.start <= gm.start() < num.end)
+                and not _ends_episode_title(work, num, gm, terminators)
             ):
                 info.group = g
                 consumed.append((gm.start(), gm.start("g") + len(gm.group("g"))))

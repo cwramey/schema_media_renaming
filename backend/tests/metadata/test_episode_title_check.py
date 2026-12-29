@@ -6,9 +6,11 @@ split in two). The filename's own episode title decides which episode it really 
 
 from __future__ import annotations
 
+import pytest
+
 from schema_app.core.matcher import Matcher
 from schema_app.core.parser import parse
-from schema_app.core.scoring import episode_title_similarity, split_part
+from schema_app.core.scoring import episode_title_similarity, split_part, title_goes_on
 from schema_app.domain import ProviderRef, SeriesInfo
 
 from .conftest import ep, fake_registry, named
@@ -68,6 +70,58 @@ def test_episode_title_similarity_basics() -> None:
     assert episode_title_similarity("Just Say Yes Part 2", "Just Say Yes") == 1.0
     assert episode_title_similarity("The Family That Slays Together, Part 1", "The Family That Slays Together (2)") == 0.0
     assert split_part("The Family That Slays Together (1)") == ("The Family That Slays Together", 1)
+
+
+@pytest.mark.parametrize(
+    ("name", "read", "title", "expected"),
+    [
+        ("The IT Crowd - S02E03 - Moss and the German.mkv", "Moss and the", "Moss and the German", True),
+        ("Psych.S05E08.Shawn.2.0.1080p.WEB.x264-GRP.mkv", "Shawn", "Shawn 2.0", True),
+        ("Psych - S02E16 - Shawn (and Gus) of the Dead.mkv", "Shawn", "Shawn (and Gus) of the Dead", True),
+        ("Show - S11E08 - The Last One (For Real This Time)(We ----ing Mean It).mkv", "The Last One",
+         "The Last One (For Real This Time) (We Really Mean It)", True),  # one word differs
+        ("Psych - S05E08 - Shawn 1080p.mkv", "Shawn", "Shawn 2.0", False),  # the name doesn't go on like that
+        ("The IT Crowd - S02E03 - Moss and the German.mkv", "Moss and the", "Calendar Geeks", False),
+        ("The IT Crowd - S02E03 - Moss.mkv", "Moss", "Moss", False),  # nothing left to look for
+    ],
+)
+def test_the_rest_of_a_title_cut_short_is_in_the_name(name: str, read: str, title: str, expected: bool) -> None:
+    assert title_goes_on(name, read, title) is expected
+
+
+CUT_SHORT = ["The Missing Reel", "Cloud 9.0", "Rabbot Redux", "Shawn (and Gus) of the Dead", "Moss and the German",
+             "All-Nighter", "Arm-ageddon", "Dis-Lodged"]  # fmt: skip
+
+
+@pytest.mark.parametrize("style", ["Lanterns - S01E{n:02} - {t}.mkv", "Lanterns (2020) - S01E{n:02} - {t} [1080p x265 AAC].mkv",
+                                   "Lanterns.S01E{n:02}.{d}.1080p.WEB-DL.DDP5.1.x265-GRP.mkv"])  # fmt: skip
+async def test_titles_that_look_like_release_tags_raise_no_question(style: str) -> None:
+    sid = "50"
+    provider = named(P, series=[series(sid, "Lanterns", 2020)],
+                     episodes={sid: [ep(sid, 1, n, t, provider=P) for n, t in enumerate(CUT_SHORT, start=1)]})
+    matcher = Matcher(fake_registry([provider]))
+    for n, title in enumerate(CUT_SHORT, start=1):
+        r = await matcher.match(parse("/x/" + style.format(n=n, t=title, d=title.replace(" ", "."))))
+        assert se(r) == [(1, n)] and "episode_title_mismatch" not in r.warnings, title
+
+
+async def test_a_release_group_read_as_part_of_the_title_raises_no_question() -> None:
+    sid = "52"
+    provider = named(P, series=[series(sid, "Lanterns", 2020)],
+                     episodes={sid: [ep(sid, 1, 1, "Smoke", provider=P), ep(sid, 1, 2, "Smoke - Conclusion", provider=P)]})
+    matcher = Matcher(fake_registry([provider]))
+    r = await matcher.match(parse("/x/Lanterns - S01E01 - Smoke-Tigole.mkv"))
+    assert se(r) == [(1, 1)] and "episode_title_mismatch" not in r.warnings
+    r = await matcher.match(parse("/x/Lanterns - S01E01 - Smoke - Conclusion.mkv"))  # a spaced dash is the title's own
+    assert se(r) == [(1, 2)]
+
+
+async def test_a_title_cut_short_still_shows_a_wrong_number() -> None:
+    sid = "51"
+    provider = named(P, series=[series(sid, "Lanterns", 2020)],
+                     episodes={sid: [ep(sid, 1, 1, "Calendar Geeks", provider=P), ep(sid, 1, 2, "Smoke", provider=P)]})
+    r = await Matcher(fake_registry([provider])).match(parse("/x/Lanterns - S01E01 - Moss and the German.mkv"))
+    assert "episode_title_mismatch" in r.warnings
 
 
 # --------------------------------------------------------------------------- fixtures 2204-2218

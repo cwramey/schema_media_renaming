@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -50,6 +51,7 @@ from schema_app.core.scoring import (
     popularity_bonus,
     score_candidate,
     split_part,
+    title_goes_on,
     title_similarity,
 )
 from schema_app.domain import (
@@ -88,6 +90,7 @@ FOLDER_MIN_SIBLINGS = 2  # confident siblings needed before the folder's show co
 
 TIER_EXACT, TIER_ABSOLUTE, TIER_DERIVED, TIER_TITLE = 0, 1, 2, 3
 ID_TYPES = ("tvdb", "tmdb", "imdb", "anidb", "tvmaze", "trakt", "fixtures")
+_GLUED_WORD = re.compile(r"(?<=\S)-[A-Za-z']+$")
 MISMATCH = "episode_title_mismatch"
 ID_MISMATCH = "id_mismatch"  # the name carries the id of another title than the one it matched
 UNLISTED = "episode_unlisted"  # named by the air date in the filename: the provider doesn't list it (yet)
@@ -1090,7 +1093,11 @@ class Matcher:
         if not checkable_episode_title(current.title):
             res.check.title_unchecked = True
             return res
-        if episode_title_similarity(title, current.title) >= EPISODE_TITLE_AGREE:
+        # "Pilot-Tigole": the parser can't always tell a release group from a title's last word
+        readings = (title, _GLUED_WORD.sub("", title))
+        if any(episode_title_similarity(t, current.title) >= EPISODE_TITLE_AGREE for t in readings) or title_goes_on(
+            q.parsed.filename, title, current.title or ""
+        ):
             res.part = self._part(title, current.title)
             return res
         by_title = self._title_resolution(q, episodes)

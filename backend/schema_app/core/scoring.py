@@ -143,6 +143,24 @@ def episode_title_similarity(a: str | None, b: str | None) -> float:
     return sum(w in words_b for w in words_a) / max(len(words_a), len(words_b))
 
 
+def title_goes_on(name: str, read: str, title: str) -> bool:
+    """``read`` is only the start of ``title``, and the filename goes on with the rest of it.
+
+    The parser ends an episode title at a bracket and at words that are usually release tags: it reads
+    "Moss and the German", "Shawn 2.0" and "Shawn (and Gus) of the Dead" as "Moss and the" and "Shawn"."""
+    head, full = _episode_words(split_part(read)[0]), _episode_words(split_part(title)[0])
+    rest = full[len(head):]
+    if not head or not rest or full[: len(head)] != head:
+        return False
+    words = _episode_words(name)
+    for i in range(len(words) - len(full) + 1):
+        if words[i : i + len(head)] == head:
+            following = words[i + len(head) : i + len(full)]
+            if sum(a == b for a, b in zip(following, rest, strict=True)) / len(rest) >= EPISODE_TITLE_AGREE:
+                return True
+    return False
+
+
 # --------------------------------------------------------------------------- scoring
 
 
