@@ -360,7 +360,7 @@ def compare_copies(session: Session, item_id: int) -> HomeCompareOut:
     source, destination = item.source_path, item.proposed_path
     known = probe_of(load_details(session, [item_id]).get(item_id))
     session.rollback()  # reading the files can take a moment: hold no database snapshot meanwhile
-    occupant = fileops.existing_destination(destination) if destination else None
+    occupant = fileops.existing_destination(destination, source) if destination else None
     return HomeCompareOut(existing=file_facts(occupant) if occupant else None, incoming=file_facts(source, known))
 
 

@@ -66,6 +66,7 @@ import shutil
 import stat
 import threading
 import time
+import unicodedata
 import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
@@ -524,10 +525,11 @@ def _existing_entry(path: Path) -> Path | None:
     return None
 
 
-def _twin(path: Path, src: Path) -> Path | None:
+def _twin(path: Path, src: Path, versions: Iterable[str] = ()) -> Path | None:
     """The video of the same name but another extension next to ``path`` ("Show - S01E01.avi" when
-    "Show - S01E01.mkv" arrives), or None. Media servers list the two as duplicates, so for every
-    policy but "keep both" it occupies the destination just like the exact name would."""
+    "Show - S01E01.mkv" arrives) or another quality tag (:func:`_retagged`), or None. Media servers
+    list the two as duplicates, so for every policy but "keep both" it occupies the destination just
+    like the exact name would."""
     if not _is_video_name(path.name):
         return None
     listing = _listing(path.parent)
@@ -538,7 +540,34 @@ def _twin(path: Path, src: Path) -> Path | None:
             twin = path.parent / name
             if not is_dir and not _samefile(twin, src):
                 return twin
-    return None
+    return _retagged(path, src, listing, versions)
+
+
+_PART_TAIL = re.compile(r" - p(?:ar)?t\d+$")
+
+
+def _retagged(path: Path, src: Path, listing: _Listing, versions: Iterable[str]) -> Path | None:
+    """The video next to ``path`` whose name differs only in its quality tag: "Heat (1995).mkv" or
+    "Heat (1995) [720p x264 AC3].mkv" when "Heat (1995) [1080p x265 DDP].mkv" arrives. ``versions``
+    are kept beside it. A link to ``src`` goes first: then the work is done already."""
+    plain = pathsvc.split_quality_tag(path.stem)[0]
+    key, kept = pathsvc.fold_name(plain), {os.path.normcase(v) for v in versions}
+    start = _PART_TAIL.sub("", plain)  # "Heat (1995) [480p XviD] - pt1": the part comes after the tag
+    found: list[Path] = []
+    for form in ("NFC", "NFD"):
+        prefix = unicodedata.normalize(form, start).lower()
+        lo = bisect.bisect_left(listing.lowers, prefix)
+        for name in listing.names[lo : bisect.bisect_left(listing.lowers, prefix + "\U0010ffff", lo)]:
+            other = path.parent / name
+            if other in found or not _is_video_name(name) or os.path.normcase(other) in kept:
+                continue
+            untagged = pathsvc.split_quality_tag(other.stem)[0]
+            if (untagged == other.stem and plain == path.stem) or pathsvc.fold_name(untagged) != key:
+                continue  # neither has a tag (the extension check saw it), or another title
+            if name == src.name and _samefile(other.parent, src.parent):
+                continue  # the file itself, about to get its tag
+            found.append(other)
+    return next((other for other in found if _samefile(other, src)), found[0] if found else None)
 
 
 def _dir_variant(folder: Path, name: str) -> str | None:
@@ -576,11 +605,12 @@ def _reuse_folder_names(dst: Path) -> Path:
     return current / dst.name
 
 
-def _conflict_with(src: Path, dst: Path, mode: RenameMode, *, deep: bool = True, twins: bool = False
-                   ) -> tuple[str, Path | None]:  # fmt: skip
+def _conflict_with(src: Path, dst: Path, mode: RenameMode, *, deep: bool = True, twins: bool = False,
+                   versions: Iterable[str] = ()) -> tuple[str, Path | None]:  # fmt: skip
     """(conflict state, entry occupying the destination): see :func:`_detect_conflict`.
 
-    ``twins``: a video of that name with another extension occupies it too (:func:`_twin`).
+    ``twins``: a video of that name with another extension or quality tag occupies it too
+    (:func:`_twin`), unless it is one of ``versions``.
     ``deep`` compares an equal-sized occupant byte for byte (:func:`_identical`), which reads both
     files whole; only execution does that, once. Planning uses :func:`_looks_identical`."""
     if str(src) == str(dst):
@@ -590,8 +620,12 @@ def _conflict_with(src: Path, dst: Path, mode: RenameMode, *, deep: bool = True,
         return ("none", None) if mode is RenameMode.MOVE else ("same_file", dst)
     existing = _existing_entry(dst)
     if existing is None:
-        twin = _twin(dst, src) if twins else None
-        return ("exists", twin) if twin is not None else ("none", None)
+        twin = _twin(dst, src, versions)
+        if twin is None:
+            return "none", None
+        if _samefile(src, twin) or (_identical(src, twin) if deep else _looks_identical(src, twin)):
+            return "same_file", twin  # in the library already, from before its name had this tag
+        return ("exists", twin) if twins else ("none", None)
     if existing != dst and existing.name == src.name and _samefile(existing.parent, src.parent):
         # Case-sensitive FS: the only variant is the source itself ("movie.mkv" -> "Movie.mkv").
         return ("none", None) if mode is RenameMode.MOVE else ("same_file", existing)
@@ -720,7 +754,8 @@ def _looks_identical(a: Path, b: Path) -> bool:
     return same
 
 
-def _detect_conflict(src: Path, dst: Path, mode: RenameMode, *, deep: bool = True, twins: bool = False) -> str:
+def _detect_conflict(src: Path, dst: Path, mode: RenameMode, *, deep: bool = True, twins: bool = False,
+                     versions: Iterable[str] = ()) -> str:  # fmt: skip
     """Conflict state right now: "none", "exists" or "same_file".
 
     "same_file" covers the identical path, a hardlink/inode match, and (as FileBot does) an existing
@@ -729,7 +764,7 @@ def _detect_conflict(src: Path, dst: Path, mode: RenameMode, *, deep: bool = Tru
     destination ("exists"), except when it is the source itself (a case-only rename).
     ``deep=False`` (planning) only compares size and the first and last MiB.
     """
-    return _conflict_with(src, dst, mode, deep=deep, twins=twins)[0]
+    return _conflict_with(src, dst, mode, deep=deep, twins=twins, versions=versions)[0]
 
 
 # --------------------------------------------------------------------------- folders
@@ -856,6 +891,7 @@ def plan_operation(
     rename_folder: bool = False,
     remove_empty_dirs: bool = False,
     protected_dirs: list[str] | None = None,
+    versions: Iterable[str] = (),
 ) -> FileOpPlan:
     """Pure-ish planning: detect conflicts (exists / same file / case-only rename), compute
     sidecar destinations (keeping language/flag suffixes). No mutation. An equal-sized file at the
@@ -870,7 +906,8 @@ def plan_operation(
     ``rename_folder`` (move, or a dry run of one) plans renaming the source's folder in place when
     :func:`folder_rename_target` allows it; ``conflict`` then describes the rename inside the folder.
     ``remove_empty_dirs`` and ``protected_dirs`` (library / watch roots; include the allowed roots
-    so planning sees them too) are carried over for :func:`execute`.
+    so planning sees them too) are carried over for :func:`execute`. ``versions``: files whose name
+    differs only in the quality tag, but that are to be kept beside this one.
     """
     mode = RenameMode(mode)
     policy = ConflictPolicy(policy)
@@ -890,7 +927,9 @@ def plan_operation(
     # Planning never reads whole files: an equal-sized destination is compared by its first and last
     # MiB here; execute() does the one full byte compare.
     if folder is None:
-        conflict = _detect_conflict(src, dst, mode, deep=False, twins=policy is not ConflictPolicy.INDEX)
+        conflict = _detect_conflict(
+            src, dst, mode, deep=False, twins=policy is not ConflictPolicy.INDEX, versions=versions
+        )
     else:
         # The file only changes its name inside the renamed folder, and the folder moves even when
         # the name is already right.
@@ -908,15 +947,19 @@ def plan_operation(
         folder_rename=folder,
         remove_empty_dirs=remove_empty_dirs,
         protected_dirs=protected,
+        versions=list(versions),
     )
 
 
-def existing_destination(destination: str | Path) -> str | None:
+def existing_destination(
+    destination: str | Path, source: str | Path | None = None, versions: Iterable[str] = ()
+) -> str | None:
     """The file already occupying ``destination`` as :func:`plan_operation` sees it (existing folder
     spellings reused, case / normalisation variants of the name and the same name with another video
-    extension included), or None."""
+    extension or quality tag included), or None. ``source`` itself doesn't count when only its tag
+    changes."""
     path = _reuse_folder_names(_abs(destination))
-    entry = _existing_entry(path) or _twin(path, path)
+    entry = _existing_entry(path) or _twin(path, path if source is None else _abs(source), versions)
     return None if entry is None else str(entry)
 
 
@@ -1515,8 +1558,10 @@ def _restore_from_trash(
             entries = [(Path(i["original"]), Path(i["trashed"])) for i in data.get("items", [])]
         except (OSError, ValueError, KeyError, TypeError) as exc:
             log.warning("unreadable trash manifest %s: %s", manifest_path, exc)
-    if not entries:  # the replaced file may have had another extension than its replacement
-        entries = [(destination.with_name(destination.stem + trashed_main.suffix), trashed_main)]
+    if not entries:  # the replaced file may have had another extension or quality tag than its replacement
+        old, new = (pathsvc.fold_name(pathsvc.split_quality_tag(p.stem)[0]) for p in (trashed_main, destination))
+        stem = trashed_main.stem if old == new else destination.stem
+        entries = [(destination.with_name(stem + trashed_main.suffix), trashed_main)]
     # The manifest can sit on a user-writable share: only trust entries that are plain files directly
     # inside this trash slot, so an edited manifest (or a symlinked slot) can't make undo move
     # arbitrary files such as /config/schema.db into the library.
@@ -1804,7 +1849,7 @@ class _Execution:
 
         dst = self.dst
         displace: list[Path] = []
-        conflict, existing = _conflict_with(src, dst, mode, twins=self.twins)
+        conflict, existing = _conflict_with(src, dst, mode, twins=self.twins, versions=self.plan.versions)
         if conflict == "same_file":
             # A case / normalisation variant holding this file is where the file already is.
             done = existing or dst

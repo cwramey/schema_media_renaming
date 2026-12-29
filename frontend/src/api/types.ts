@@ -569,6 +569,8 @@ export interface FormatPreset {
   name: string;
   kind: MediaKind;
   expression: string;
+  /** The same names plus " [1080p x265 DDP]". */
+  expression_with_quality: string;
   description: string;
 }
 

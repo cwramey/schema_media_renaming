@@ -295,6 +295,7 @@ class FormatPreset(BaseModel):
     name: str
     kind: MediaKind
     expression: str
+    expression_with_quality: str  # the same names plus " [1080p x265 DDP]"
     description: str
 
 

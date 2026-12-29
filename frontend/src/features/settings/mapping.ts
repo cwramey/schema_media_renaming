@@ -274,7 +274,17 @@ export function presetIdFor(choice: NamingChoice, kind: EditKind): string | null
 /** Whitespace-insensitive comparison (formats are often pasted with stray spaces/newlines). */
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 
-type PresetLike = Pick<FormatPreset, 'id' | 'kind' | 'expression'>;
+type PresetLike = Pick<FormatPreset, 'id' | 'kind' | 'expression' | 'expression_with_quality'>;
+
+/** The naming rule of a preset, with or without resolution and codecs in the file name. */
+export const presetExpression = (preset: PresetLike, quality: boolean) => (quality ? preset.expression_with_quality : preset.expression);
+
+/** Whether a kind's rule is a preset that puts resolution and codecs in the file name. */
+export function hasQuality(expression: string | null | undefined, kind: EditKind, presets: readonly PresetLike[]): boolean {
+  if (!expression) return false;
+  const target = squash(expression);
+  return presets.some((p) => p.kind === kind && squash(p.expression_with_quality) === target);
+}
 
 function matchingChoices(expression: string | null | undefined, kind: EditKind, presets: readonly PresetLike[]): NamingChoice[] {
   if (!expression) return [];
@@ -283,7 +293,7 @@ function matchingChoices(expression: string | null | undefined, kind: EditKind, 
     .map((o) => o.value)
     .filter((choice) => {
       const preset = presets.find((p) => p.id === presetIdFor(choice, kind));
-      return !!preset && squash(preset.expression) === target;
+      return !!preset && [preset.expression, preset.expression_with_quality].some((e) => squash(e) === target);
     });
 }
 
@@ -309,8 +319,8 @@ export function detectNaming(
 /** Sample release names for the live naming preview (fictional titles, matching the canvas). */
 export const PREVIEW_SAMPLES: Record<EditKind, string> = {
   movie: 'Never.After.Dark.2026.1080p.WEBRip.DUAL.10Bit.DDP5.1.x265-NeoNoir.mkv',
-  series: 'Starfall.Station.S01E02.1080p.WEB-DL.mkv',
-  anime: '[NeoSubs] Moonlit Harbor - 15 (1080p) [8F3A21C0].mkv',
+  series: 'Starfall.Station.S01E02.1080p.WEB-DL.AAC2.0.H.264.mkv',
+  anime: '[NeoSubs] Moonlit Harbor - 15 (1080p HEVC FLAC) [8F3A21C0].mkv',
 };
 
 /* ------------------------------------------------------------------ misc */

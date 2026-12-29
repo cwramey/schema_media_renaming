@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useProviders, useSettings, useValidateFormat } from '@/api/hooks';
 import { ButtonLink, Skeleton } from '@/components/ui';
 import { useSaveProviders, useSaveSetting, useSetDefaultFormat } from '../api';
+import { settingInfo } from '../catalog';
 import { Group, GroupCard, LoadError, Row, RowSkeleton, SegmentedRow, SelectRow, ToggleRow } from '../controls';
 import {
   EDIT_KINDS,
@@ -11,6 +12,7 @@ import {
   PREVIEW_SAMPLES,
   WATCH_APPS,
   namingLabel,
+  presetExpression,
   presetIdFor,
   type EditKind,
   type NamingChoice,
@@ -34,16 +36,21 @@ function Naming() {
   const { choices, presets, isPending, error, refetch } = useNaming();
   const setDefault = useSetDefaultFormat();
   const navigate = useNavigate();
+  const probing = useSettings().data?.probe_media ?? true;
 
-  const pick = (kind: EditKind, choice: NamingChoice) => {
+  // Your own naming rules say themselves what goes into a name: the switch is about the others.
+  const switchable = EDIT_KINDS.filter((k) => choices[k].choice !== 'custom');
+  const quality = switchable.length > 0 && switchable.every((k) => choices[k].quality);
+
+  const pick = (kind: EditKind, choice: NamingChoice, withQuality = choices[kind].choice === 'custom' ? quality : choices[kind].quality) => {
     if (choice === 'custom') {
       navigate(`/settings/formula?kind=${kind}`);
       return;
     }
     const preset = presets.find((p) => p.id === presetIdFor(choice, kind));
-    if (!preset || choices[kind].choice === choice) return;
+    if (!preset || (choices[kind].choice === choice && choices[kind].quality === withQuality)) return;
     // Only overwrite the current default when it holds a preset; a custom rule is kept as its own format.
-    setDefault(kind, preset.expression, namingLabel(kind, choice), choices[kind].choice !== 'custom');
+    setDefault(kind, presetExpression(preset, withQuality), namingLabel(kind, choice), choices[kind].choice !== 'custom');
   };
 
   if (isPending || error) {
@@ -99,6 +106,24 @@ function Naming() {
                   : EDIT_KINDS.map((k, i) => `${KIND_NAME[k]}: ${namingLabel(k, used[i])}`).join('. ')}
                 .
               </p>
+            )
+          }
+        />
+        <ToggleRow
+          row="quality"
+          checked={quality}
+          disabled={switchable.length === 0}
+          onChange={(on) => switchable.forEach((k) => pick(k, choices[k].choice, on))}
+          aside={
+            switchable.length < EDIT_KINDS.length ? (
+              <p className="text-[15px] text-mid">Names made by your own rule stay as you wrote them.</p>
+            ) : (
+              quality &&
+              !probing && (
+                <p className="text-[15px] text-mid">
+                  “{settingInfo('probe').label}” is turned off, so Schema only knows what the download’s name says.
+                </p>
+              )
             )
           }
         />

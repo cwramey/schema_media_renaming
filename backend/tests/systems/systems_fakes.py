@@ -193,7 +193,8 @@ class FakeFileOps:
     def plan_operation(self, source: str | Path, destination: str | Path, mode: RenameMode, policy: ConflictPolicy,
                        *, sidecar_extensions: list[str] | None = None, incoming_rank: int | None = None,
                        existing_rank: int | None = None, rename_folder: bool = False,
-                       remove_empty_dirs: bool = False, protected_dirs: list[str] | None = None) -> FileOpPlan:  # fmt: skip
+                       remove_empty_dirs: bool = False, protected_dirs: list[str] | None = None,
+                       versions: Sequence[str] = ()) -> FileOpPlan:  # fmt: skip
         src, dst = Path(source), Path(destination)
         sidecars = []
         if sidecar_extensions:

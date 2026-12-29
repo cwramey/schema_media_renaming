@@ -3,6 +3,8 @@ couple of integration checks against the real services.paths sanitizers."""
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
+
 import pytest
 from format_helpers import render_sample, sample
 
@@ -20,7 +22,9 @@ from schema_app.core.format import (
 )
 from schema_app.core.format.presets import PRESET_BINDINGS
 from schema_app.core.format.samples import SAMPLES
+from schema_app.core.parser import parse
 from schema_app.domain import MediaKind
+from schema_app.services.paths import split_quality_tag
 
 
 def _messages(expr: str, kind: MediaKind) -> list[tuple[str, str]]:
@@ -275,3 +279,56 @@ def test_absolute_anime_number_previews_as_an_episode():
         expression="{n}/{'Season ' + s.pad(2)}/{n} - {s00e00}", kind=MediaKind.ANIME,
         samples=["[NeoSubs] Moonlit Harbor - 15 (1080p) [8F3A21C0].mkv"]))  # fmt: skip
     assert out.samples[0].output == "Moonlit Harbor/Season 01/Moonlit Harbor - S01E15.mkv"
+
+
+# --------------------------------------------------------------------------- quality in file names
+
+
+@pytest.mark.parametrize("preset", PRESETS, ids=lambda p: p.id)
+def test_quality_variant_only_adds_a_tag_to_the_file_name(preset) -> None:
+    assert [i for i in validate(preset.expression_with_quality, preset.kind) if i.severity == "error"] == []
+    for item in samples_for(preset.kind):
+        plain = PurePosixPath(compile_format(preset.expression).render(item.bindings()))
+        tagged = PurePosixPath(compile_format(preset.expression_with_quality).render(item.bindings()))
+        assert tagged.parent == plain.parent and tagged.suffix == plain.suffix, item.source
+        assert split_quality_tag(tagged.stem)[0] == plain.stem, item.source  # how duplicates are found
+        assert (tagged.stem != plain.stem) == bool(item.bindings().get("vc")), item.source
+
+
+@pytest.mark.parametrize(
+    ("note", "name"),
+    [
+        ("movie with edition", "The Quiet Meridian (2019) - Director's Cut [1080p x264 DTS].mkv"),
+        ("multi-part movie", "Paper Moons (2004) [480p XviD] - pt1.avi"),  # the part label stays last
+        ("movie without a year", "Static Bloom.mkv"),  # nothing known: no empty brackets
+    ],
+)
+def test_quality_tag_in_film_names(note: str, name: str) -> None:
+    assert render_sample(get_preset("jellyfin-movie").expression_with_quality, note).rsplit("/", 1)[1] == name
+
+
+@pytest.mark.parametrize(
+    ("stem", "expected"),
+    [
+        ("Heat (1995) [1080p x265 DDP]", ("Heat (1995)", "1080p")),
+        ("Heat (1995) [2160p x265 DTS-HD MA]", ("Heat (1995)", "2160p")),
+        ("Heat (1995) [x264 AC3]", ("Heat (1995)", None)),
+        ("Heat (1995) [480p XviD MP3] - pt2", ("Heat (1995) - pt2", "480p")),
+        # someone's own naming rule, or part of a title
+        ("Heat (1995) [1080p]", ("Heat (1995) [1080p]", None)),
+        ("Heat (1995) [1080p BluRay]", ("Heat (1995) [1080p BluRay]", None)),
+        ("Heat (1995) [tmdbid-949]", ("Heat (1995) [tmdbid-949]", None)),
+        ("[REC] (2007)", ("[REC] (2007)", None)),
+    ],
+)
+def test_split_quality_tag(stem: str, expected: tuple[str, str | None]) -> None:
+    assert split_quality_tag(stem) == expected
+
+
+def test_a_tagged_name_is_recognised_again() -> None:
+    """A library file goes through Schema once more (a rescan, a new preset): the tag is no title."""
+    film = parse("Alien (1979) - Director's Cut [2160p x265 DTS-HD MA].mkv")
+    assert (film.title, film.year, film.edition, film.release_group) == ("Alien", 1979, "Director's Cut", None)
+    episode = parse("Black Books (2000) - S03E01 - Manny Come Home [576p XviD MP3].mkv")
+    assert (episode.title, episode.season, episode.episodes) == ("Black Books", 3, [1])
+    assert episode.episode_title == "Manny Come Home"

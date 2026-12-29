@@ -474,6 +474,20 @@ def _slot_key(path: str) -> str:
     return _norm_key(stem if ext.lower().lstrip(".") in fileops.VIDEO_EXTENSIONS else path)
 
 
+def _tagged_resolution(path: str) -> str | None:
+    """"1080p" of ".../Heat (1995) [1080p x265 DDP].mkv"; None without a quality tag."""
+    return paths_mod.split_quality_tag(os.path.splitext(os.path.basename(path))[0])[1]
+
+
+def _title_key(path: str) -> tuple[str, str | None]:
+    """``_slot_key`` without the quality tag, and the resolution from the tag: a 1080p x264 and a 1080p
+    x265 copy are the same thing twice, a 1080p and a 2160p copy are two versions."""
+    folder, name = os.path.split(path)
+    stem, ext = os.path.splitext(name)
+    plain, resolution = paths_mod.split_quality_tag(stem)
+    return _slot_key(os.path.join(folder, plain + ext)), resolution
+
+
 def _norm_case(path: str) -> str:
     """The key ``services.jobs.already_handled`` returns."""
     return os.path.normcase(os.path.normpath(path))
@@ -777,7 +791,7 @@ def _dwarfed_by_existing(work: Work) -> bool:
     if not work.proposed_path:
         return False
     try:
-        existing = fileops.existing_destination(work.proposed_path) or work.proposed_path
+        existing = fileops.existing_destination(work.proposed_path, work.source_path) or work.proposed_path
     except Exception:
         existing = work.proposed_path
     try:
@@ -1773,18 +1787,18 @@ class Pipeline:
         is only added where it tells the files apart (two 1080p copies stay a plain duplicate)."""
         targets = {w.item_id for w in works}
 
-        def groups() -> dict[str, list[Work]]:
-            grouped: dict[str, list[Work]] = defaultdict(list)
+        def groups(key: Callable[[str], Any]) -> dict[Any, list[Work]]:
+            grouped: dict[Any, list[Work]] = defaultdict(list)
             for w in context:
                 if w.status in {ItemStatus.SKIPPED, ItemStatus.DONE} and w.item_id not in targets:
                     continue
                 if w.item_id in targets and w.status == ItemStatus.SKIPPED:
                     continue
                 if w.proposed_path:
-                    grouped[_slot_key(w.proposed_path)].append(w)
+                    grouped[key(w.proposed_path)].append(w)
             return grouped
 
-        for members in groups().values():
+        for members in groups(_slot_key).values():
             if len(members) < 2:
                 continue
             # None = a sibling not rendered in this pass (its quality is unknown here)
@@ -1799,7 +1813,7 @@ class Pipeline:
                 w.proposed_path = _insert_suffix(w.proposed_path or "", suffix, ext)
                 if w.relative:
                     w.relative = _insert_suffix(w.relative, suffix, ext)
-        for members in groups().values():
+        for members in groups(_title_key).values():
             if len(members) < 2:
                 continue
             for w in members:
@@ -1831,15 +1845,30 @@ class Pipeline:
         if folders is None:
             folders = self._folder_policy(job, job.mode, settings, ((w.source_path, w.status) for w in context or works))
         for work in works:
-            self._plan_sync(work, job.mode, settings, folders)
+            versions = self._job_versions(job.id, work.source_path, work.proposed_path)
+            self._plan_sync(work, job.mode, settings, folders, versions)
             # A clip matched to a title whose (much bigger) feature is already in the library.
             work.likely_extra = (
                 settings.skip_extras and work.conflict == "exists" and _extra_eligible(work)
                 and _title_differs(work) and _dwarfed_by_existing(work)
             )  # fmt: skip
 
+    def _job_versions(self, job_id: int, source: str, destination: str | None) -> list[str]:
+        """Copies of the title in another resolution that this job put in the library itself. A batch
+        with a 1080p and a 2160p copy keeps both, as it does with version labels in untagged names; the
+        second must not be told that the first "already exists"."""
+        resolution = _tagged_resolution(destination) if destination else None
+        if destination is None or resolution is None or not fileops.existing_destination(destination, source):
+            return []
+        with self.db.session() as session:
+            done = session.scalars(select(JobItem.final_path).where(
+                JobItem.job_id == job_id, JobItem.status == ItemStatus.DONE.value, JobItem.final_path.is_not(None)
+            )).all()  # fmt: skip
+        title = _title_key(destination)[0]
+        return [p for p in done if p and _title_key(p)[0] == title and _tagged_resolution(p) not in {None, resolution}]
+
     def _plan_sync(self, work: Work, mode: RenameMode, settings: AppSettings,
-                   folders: FolderPolicy | None = None) -> None:  # fmt: skip
+                   folders: FolderPolicy | None = None, versions: Sequence[str] = ()) -> None:  # fmt: skip
         work.folder_rename = None
         if not work.proposed_path or work.parsed is None:
             return
@@ -1854,6 +1883,7 @@ class Pipeline:
                 incoming_rank=work.parsed.quality.rank(),
                 rename_folder=folders.renames(work.source_path),
                 protected_dirs=folders.protected,
+                versions=versions,
             )
         except Exception as exc:
             work.warn(f"plan_error: {exc}")
@@ -2311,8 +2341,9 @@ class Pipeline:
         else:
             try:
                 incoming, existing = parsed.quality.rank(), None
+                versions = self._job_versions(job.id, source, destination)
                 if settings.conflict_policy == ConflictPolicy.UPGRADE:
-                    occupant = fileops.existing_destination(destination) or destination
+                    occupant = fileops.existing_destination(destination, source, versions) or destination
                     incoming, existing = self._upgrade_ranks(source, parsed.quality, occupant)
                 plan = fileops.plan_operation(
                     source,
@@ -2325,6 +2356,7 @@ class Pipeline:
                     rename_folder=folders.renames(source),
                     remove_empty_dirs=folders.remove_empty,
                     protected_dirs=folders.protected,
+                    versions=versions,
                 )
                 # fileops adds its own <day>/<slot> sub-folders below the trash dir.
                 result = fileops.execute(plan, allowed_roots=settings.allowed_roots, trash_dir=self.config.trash_dir)

@@ -626,6 +626,11 @@ Seeded formats (editable copies; builtins read-only):
 
 When two items in one batch render to the same destination, append ` - {vf}` plus ` Remux` / ` HDR` as needed (Plex multi-version convention). If they still collide, fall back to the conflict policy.
 
+**Quality in file names.** Every preset has a second form, `expression_with_quality`, that adds a quality tag to the file name (never the folder): `Heat (1995) [1080p x265 DDP].mkv`, i.e. `[{vf} {vc} {ac}]`. *Settings → Names → Add resolution and codecs to file names* switches the default formats between the two forms; custom formats are left alone.
+* The tag is only written when the video codec is known. A ` - pt1` label stays last.
+* Copies whose names differ only in the tag are the same title: `Heat (1995).mkv` or `Heat (1995) [720p x264 AC3].mkv` occupies the destination of `Heat (1995) [1080p x265 DDP].mkv`, and the conflict policy decides (`index` keeps both). `services.paths.split_quality_tag` recognises a tag by its video codec, so `[1080p]` from a custom format doesn't count.
+* Inside one batch, copies in different resolutions are versions and all kept; two copies in one resolution are a `duplicate_in_batch`.
+
 ### 8.7 Validation samples
 `core/format/samples.py` provides fixed synthetic bindings per kind (no network): a multi-episode, a special, an anime absolute file, a movie with edition, a multi-part movie, and a movie with no year. `/formats/validate` renders each and reports per-sample output or error.
 

@@ -10,6 +10,8 @@ top-level ``Movies/`` / ``TV Shows/`` folders).
 
 from __future__ import annotations
 
+from typing import Any
+
 from schema_app.api_models import FormatPreset
 from schema_app.domain import MediaKind
 
@@ -39,6 +41,18 @@ _SEASON_FOLDER: dict[str, str] = {
 }
 
 STANDARDS = tuple(_TAG_STYLE)
+
+# " [1080p x265 DDP]": resolution, video codec and main audio codec. Nothing without a video codec (the
+# file couldn't be read), so services.paths.split_quality_tag can always tell the tag from a title.
+QUALITY_TAG = "{vc ? ' [' + [vf, vc, ac].join(' ') + ']' : ''}"
+_PART = "{' - pt' + pi}"
+
+
+def with_quality(expression: str) -> str:
+    """``expression`` with the quality tag at the end of the file name. A part label stays last: media
+    servers only join "Movie - pt1" and "Movie - pt2" when nothing follows it."""
+    head = expression.removesuffix(_PART)
+    return head + QUALITY_TAG + expression[len(head) :]
 
 
 def _tag(standard: str, db: str, binding: str) -> str:
@@ -89,11 +103,15 @@ _PRESET_FAMILIES: list[tuple[str, str, str, bool, str, str]] = [
 PRESET_BINDINGS: dict[str, str] = {}  # preset id -> equivalent binding expression (used by tests/docs)
 
 
+def _preset(expression: str, **fields: Any) -> FormatPreset:
+    return FormatPreset(expression=expression, expression_with_quality=with_quality(expression), **fields)
+
+
 def _build_presets() -> list[FormatPreset]:
     presets: list[FormatPreset] = []
     for kind in (MediaKind.MOVIE, MediaKind.SERIES, MediaKind.ANIME):
         presets.append(
-            FormatPreset(
+            _preset(
                 id=f"default-{kind.value}",
                 name=f"Schema default ({_KIND_LABEL[kind]})",
                 kind=kind,
@@ -105,7 +123,7 @@ def _build_presets() -> list[FormatPreset]:
         for kind in (MediaKind.MOVIE, MediaKind.SERIES, MediaKind.ANIME):
             preset_id = f"{prefix}-{kind.value}"
             presets.append(
-                FormatPreset(
+                _preset(
                     id=preset_id,
                     name=f"{name} ({_KIND_LABEL[kind]})",
                     kind=kind,
@@ -115,7 +133,7 @@ def _build_presets() -> list[FormatPreset]:
             )
             PRESET_BINDINGS[preset_id] = binding
     presets.append(
-        FormatPreset(
+        _preset(
             id="anime-absolute",
             name="Anime absolute",
             kind=MediaKind.ANIME,

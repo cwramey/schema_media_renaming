@@ -1563,3 +1563,113 @@ def test_index_in_a_movie_folder_makes_a_version_media_servers_group(
         src = make_file(lib["downloads"] / f"{n}.mkv", b"copy %d" % n)
         plan = plan_operation(src, folder / "Film (2010).mkv", RenameMode.MOVE, ConflictPolicy.INDEX)
         assert Path(execute(plan, allowed_roots=roots).destination).name == f"Film (2010) - Version {n}.mkv"
+
+
+# --------------------------------------------------------------------------- same name, other quality tag
+
+
+@pytest.mark.parametrize(
+    ("there", "arrives"),
+    [
+        ("Heat (1995).mkv", "Heat (1995) [2160p x265 TrueHD].mkv"),  # named before the setting was on
+        ("Heat (1995) [2160p x265 TrueHD].mkv", "Heat (1995).mkv"),  # and after it was turned off again
+        ("Heat (1995) [720p x264 AC3].mp4", "Heat (1995) [2160p x265 TrueHD].mkv"),
+        ("Heat (1995) [480p XviD MP3] - pt1.avi", "Heat (1995) - pt1.mkv"),
+        ("heat (1995) [720P X264 ac3].mkv", "Heat (1995) [2160p x265 TrueHD].mkv"),
+    ],
+)
+def test_other_quality_tag_is_the_same_film(
+    there: str, arrives: str, lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    src, old = make_file(lib["downloads"] / "a.mkv", b"new copy"), make_file(lib["library"] / there, b"old")
+    dst = lib["library"] / arrives
+    assert fileops.existing_destination(dst, src) == str(old)
+    asked = plan_operation(src, dst, RenameMode.MOVE, ConflictPolicy.SKIP)
+    assert asked.conflict == "exists"
+    assert execute(asked, allowed_roots=roots).skipped and src.exists() and old.read_bytes() == b"old"
+
+    result = execute(plan_operation(src, dst, RenameMode.MOVE, ConflictPolicy.OVERWRITE), allowed_roots=roots, trash_dir=lib["trash"])
+    assert result.ok and not old.exists() and dst.read_bytes() == b"new copy"
+    assert undo(result, allowed_roots=roots).ok
+    assert src.read_bytes() == b"new copy" and old.read_bytes() == b"old" and not dst.exists()
+
+
+@pytest.mark.parametrize(
+    "neighbour",
+    [
+        "Heat (1995) - Director's Cut [1080p x265 DDP].mkv",
+        "Heat (1995) [1080p].mkv",  # somebody's own naming rule keeps these apart on purpose
+        "Heat (1995) [2160p x265 TrueHD].en.srt",
+        "Heat (1995) [480p XviD MP3] - pt1.avi",
+        "Heat (1995) - 1080p.mkv",
+    ],
+)
+def test_other_names_beside_a_quality_tag_stay(
+    neighbour: str, lib: dict[str, Path], make_file: Callable[..., Path]
+) -> None:
+    src = make_file(lib["downloads"] / "a.mkv", b"new")
+    make_file(lib["library"] / neighbour, b"old")
+    plan = plan_operation(src, lib["library"] / "Heat (1995) [1080p x265 DDP].mkv", RenameMode.MOVE, ConflictPolicy.OVERWRITE)
+    assert plan.conflict == "none"
+
+
+def test_other_quality_tag_is_kept_by_the_keep_both_policy(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    src = make_file(lib["downloads"] / "a.mkv", b"new")
+    old = make_file(lib["library"] / "Heat (1995) [720p x264 AC3].mkv", b"old")
+    dst = lib["library"] / "Heat (1995) [1080p x265 DDP].mkv"
+    result = execute(plan_operation(src, dst, RenameMode.MOVE, ConflictPolicy.INDEX), allowed_roots=roots)
+    assert result.ok and result.destination == str(dst) and old.exists()
+
+
+def test_a_file_can_get_its_quality_tag_in_place(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    """Running the library through Schema again: the file isn't its own duplicate, subtitles follow."""
+    folder = lib["library"] / "Heat (1995)"
+    src = make_file(folder / "Heat (1995).mkv", b"film")
+    make_file(folder / "Heat (1995).en.srt", b"subtitle")
+    dst = folder / "Heat (1995) [1080p x265 DDP].mkv"
+    assert fileops.existing_destination(dst, src) is None
+    plan = plan_operation(src, dst, RenameMode.MOVE, ConflictPolicy.SKIP, sidecar_extensions=SUBS)
+    assert plan.conflict == "none"
+    assert execute(plan, allowed_roots=roots).ok
+    assert sorted(p.name for p in folder.iterdir()) == ["Heat (1995) [1080p x265 DDP].en.srt", dst.name]
+
+
+@pytest.mark.parametrize("policy", list(ConflictPolicy))
+def test_a_file_linked_before_it_had_a_tag_is_not_linked_twice(
+    policy: ConflictPolicy, lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    src = make_file(lib["downloads"] / "Heat.1995.mkv", b"film")
+    old = lib["library"] / "Heat (1995).mkv"
+    os.link(src, old)
+    make_file(lib["library"] / "Heat (1995) [720p x264 AC3].mkv", b"another copy")
+    plan = plan_operation(src, lib["library"] / "Heat (1995) [1080p x265 DDP].mkv", RenameMode.HARDLINK, policy)
+    assert plan.conflict == "same_file"
+    result = execute(plan, allowed_roots=roots)
+    assert result.ok and result.skipped and result.destination == str(old)
+    assert len(list(lib["library"].iterdir())) == 2
+
+
+def test_versions_to_keep_are_not_in_the_way(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    src = make_file(lib["downloads"] / "a.mkv", b"new")
+    kept = make_file(lib["library"] / "Heat (1995) [2160p x265 TrueHD].mkv", b"4k")
+    dst = lib["library"] / "Heat (1995) [1080p x265 DDP].mkv"
+    plan = plan_operation(src, dst, RenameMode.MOVE, ConflictPolicy.OVERWRITE, versions=[str(kept)])
+    assert plan.conflict == "none"
+    assert execute(plan, allowed_roots=roots).ok and kept.exists() and dst.exists()
+
+
+def test_replaced_file_keeps_its_quality_tag_without_a_trash_manifest(
+    lib: dict[str, Path], roots: list[str], make_file: Callable[..., Path]
+) -> None:
+    src = make_file(lib["downloads"] / "a.mkv", b"new")
+    old = make_file(lib["library"] / "Heat (1995) [720p x264 AC3].mkv", b"old")
+    dst = lib["library"] / "Heat (1995) [1080p x265 DDP].mkv"
+    result = execute(plan_operation(src, dst, RenameMode.MOVE, ConflictPolicy.OVERWRITE), allowed_roots=roots, trash_dir=lib["trash"])
+    (Path(result.replaced or "").parent / fileops.TRASH_MANIFEST).unlink()
+    assert undo(result, allowed_roots=roots).ok and old.read_bytes() == b"old"

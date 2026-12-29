@@ -364,6 +364,7 @@ class FileOpPlan(BaseModel):
     folder_rename: FolderRename | None = None  # move only: rename the folder, then the file inside it
     remove_empty_dirs: bool = False  # move only: remove the source folder (and empty parents) left empty
     protected_dirs: list[str] = Field(default_factory=list)  # library / watch roots: never renamed or removed
+    versions: list[str] = Field(default_factory=list)  # other versions of the title to keep: never "already there"
 
 
 class FileOpResult(BaseModel):

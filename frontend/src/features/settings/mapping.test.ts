@@ -10,6 +10,7 @@ import {
   deletesReplacedNow,
   deleteReplacedOptions,
   detectNaming,
+  hasQuality,
   confidenceCards,
   namingLabel,
   WATCH_APPS,
@@ -17,6 +18,7 @@ import {
   hostOf,
   normalizeExtension,
   normalizePath,
+  presetExpression,
   presetIdFor,
   providerConn,
   selectedKey,
@@ -129,15 +131,17 @@ describe('chip normalization', () => {
   });
 });
 
+const withTags = <T extends { expression: string }>(presets: T[]) => presets.map((p) => ({ ...p, expression_with_quality: `${p.expression}+tag` }));
+
 describe('naming preset detection', () => {
-  const presets = [
+  const presets = withTags([
     { id: 'jellyfin-movie', kind: 'movie' as const, expression: '{ny} [tmdbid-{tmdbid}]/{ny}' },
     { id: 'plex-movie', kind: 'movie' as const, expression: '{ny}/{ny}' },
     { id: 'default-movie', kind: 'movie' as const, expression: "{ny}/{ny}{' - ' + edition}" },
     { id: 'plex-series', kind: 'series' as const, expression: '{ny}/Season {s}/{ny} - {s00e00}' },
     { id: 'default-anime', kind: 'anime' as const, expression: '{n}/{n} - {s00e00}' },
     { id: 'anime-absolute', kind: 'anime' as const, expression: '{n}/{n} - {absolute}' },
-  ];
+  ]);
 
   it('maps choices to catalog preset ids', () => {
     expect(presetIdFor('plex-ids', 'series')).toBe('plex-ids-series');
@@ -166,10 +170,27 @@ describe('naming preset detection', () => {
 
   it('tells Kodi films from Schema’s own (the same rule) by what TV and anime use', () => {
     const own = "{ny}/{ny}{' - ' + edition}";
-    const all = [...presets, { id: 'kodi-movie', kind: 'movie' as const, expression: own }, { id: 'kodi-series', kind: 'series' as const, expression: 'kodi tv' }, { id: 'default-series', kind: 'series' as const, expression: 'own tv' }];
+    const all = [
+      ...presets,
+      ...withTags([
+        { id: 'kodi-movie', kind: 'movie' as const, expression: own },
+        { id: 'kodi-series', kind: 'series' as const, expression: 'kodi tv' },
+        { id: 'default-series', kind: 'series' as const, expression: 'own tv' },
+      ]),
+    ];
     expect(detectNaming({ movie: own, series: 'own tv', anime: '{n}/{n} - {s00e00}' }, all)).toEqual({ movie: 'default', series: 'default', anime: 'anime' });
     expect(detectNaming({ movie: own, series: 'kodi tv' }, all).movie).toBe('kodi');
     expect(detectNaming({ movie: own }, all).movie).toBe('default');
+  });
+
+  it('knows a preset with resolution and codecs, and that it has them', () => {
+    expect(film('{ny}/{ny}+tag')).toBe('plex');
+    expect(hasQuality(' {ny}/{ny}+tag\n', 'movie', presets)).toBe(true);
+    expect(hasQuality('{ny}/{ny}', 'movie', presets)).toBe(false);
+    expect(hasQuality('{ny}/{ny}+tag', 'series', presets)).toBe(false);
+    expect(hasQuality('{n} hand made [{vf} {vc}]', 'movie', presets)).toBe(false);
+    expect(hasQuality(undefined, 'movie', presets)).toBe(false);
+    expect([true, false].map((q) => presetExpression(presets[1], q))).toEqual(['{ny}/{ny}+tag', '{ny}/{ny}']);
   });
 });
 

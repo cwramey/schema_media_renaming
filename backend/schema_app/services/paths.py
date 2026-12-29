@@ -90,6 +90,22 @@ def fold_name(name: str) -> str:
     return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
 
 
+# The quality tag of the naming presets (core.format.presets.QUALITY_TAG): "[1080p x265 DDP]". It has to
+# name a video codec, so "[1080p]" or "[BluRay]" from someone's own naming rule isn't taken for it.
+_QUALITY_TAG_RE = re.compile(
+    r" \[(?:(\d{3,4}p) )?(?:x26[45]|AVC|HEVC|AV1|VP9|VC-1|MPEG-[12]|XviD|DivX)(?: [^\[\]]+)?\]", re.IGNORECASE
+)
+
+
+def split_quality_tag(stem: str) -> tuple[str, str | None]:
+    """(name without its quality tag, resolution in the tag): "Heat (1995) [1080p x265 DDP]" is
+    ("Heat (1995)", "1080p"). A name without a tag comes back as it is."""
+    match = _QUALITY_TAG_RE.search(stem)
+    if match is None:
+        return stem, None
+    return stem[: match.start()] + stem[match.end() :], match[1]
+
+
 def is_reserved_name(name: str) -> bool:
     """True for Windows device names, with or without an extension ("CON", "nul.txt", "COM1.mkv")."""
     base = name.split(".", 1)[0].rstrip(" ").upper()

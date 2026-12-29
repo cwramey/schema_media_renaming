@@ -130,6 +130,11 @@ export const SETTINGS = {
     group: 'naming', label: 'I watch with',
     help: 'Sets the right names for films, TV and anime in one go.', words: 'jellyfin plex emby kodi preset format',
   },
+  quality: {
+    group: 'naming', label: 'Add resolution and codecs to file names',
+    help: 'For example [1080p x265 DDP], read from the file itself. Files already in your library keep their names.',
+    words: 'quality video audio codec 4k 1080p 2160p x264 x265 hevc aac dts tag',
+  },
   preview: { group: 'naming', label: 'What that looks like', help: 'The name as it was downloaded, then the name Schema gives it.', words: 'example' },
   filmNames: {
     group: 'naming', more: true, label: 'Films are named for',

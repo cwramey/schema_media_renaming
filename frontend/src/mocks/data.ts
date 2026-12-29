@@ -522,7 +522,8 @@ export const filters: FilterSpec[] = [
   { name: 'take', signature: 'take(n)', description: 'First n items or chars', example: '{genres.take(2)}' },
 ];
 
-export const presets: FormatPreset[] = [
+const QUALITY_TAG = "{vc ? ' [' + [vf, vc, ac].join(' ') + ']' : ''}";
+const PRESETS: Omit<FormatPreset, 'expression_with_quality'>[] = [
   { id: 'plex-series', name: 'Plex', kind: 'series', expression: '{plex}', description: 'Plex TV naming with Specials folder' },
   { id: 'plex-id-series', name: 'Plex + IDs', kind: 'series', expression: '{plex.id}', description: 'Adds {tvdb-ID} to the show folder' },
   { id: 'jellyfin-series', name: 'Jellyfin', kind: 'series', expression: '{jellyfin}', description: 'Season 00 for specials, [tvdbid-ID]' },
@@ -531,6 +532,7 @@ export const presets: FormatPreset[] = [
   { id: 'emby-movie', name: 'Emby', kind: 'movie', expression: '{emby}', description: '[tmdbid=ID]' },
   { id: 'anime-absolute', name: 'Anime absolute', kind: 'anime', expression: "{n}/{n} - {any{absolute.pad(3)}{s00e00}}{' - ' + t}", description: 'Absolute numbering, no seasons' },
 ];
+export const presets: FormatPreset[] = PRESETS.map((p) => ({ ...p, expression_with_quality: p.expression + QUALITY_TAG }));
 
 export const formats: FormatOut[] = [
   { id: 1, name: 'Series (default)', kind: 'series', expression: "{n} ({y})/{special ? 'Specials' : 'Season ' + s.pad(2)}/{n} - {s00e00}{' - ' + t}", is_default: true, builtin: false, created_at: iso(5000), updated_at: iso(5000) },
