@@ -699,6 +699,51 @@ class HistoryPage(BaseModel):
     next_before: str | None = None  # pass back as ``before`` for the next (older) page
 
 
+# --------------------------------------------------------------------------- compare releases
+
+
+class ReleaseRankRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=200_000)  # the list as copied from a page
+    runtime_minutes: int | None = Field(default=None, ge=1, le=1000)  # None: look the film up
+
+
+class ReleaseGrade(BaseModel):
+    """One property of a release, held against the codec cheat sheet (core/releases.py)."""
+
+    grade: Literal["best", "good", "okay", "last", "skip", "unknown"]  # last = last resort
+    label: str  # "4K, HEVC, Dolby Vision + HDR10+"
+    note: str  # one sentence: why it got the grade
+
+
+class RankedRelease(BaseModel):
+    id: int  # position in the pasted list
+    name: str
+    size_gb: float | None = None
+    picture: ReleaseGrade
+    sound: ReleaseGrade
+    quality_size: ReleaseGrade | None = None  # None for episodes: the size rules are about films
+    quality_plus_size: ReleaseGrade | None = None
+    problem: str | None = None  # out of the running, whatever its codecs (filmed in a cinema, wrong language ...)
+    notes: list[str] = Field(default_factory=list)
+
+
+class ReleaseChoice(BaseModel):
+    order: list[int] = Field(default_factory=list)  # release ids, best first
+    pick: int | None = None  # None: every release has a problem
+    fits: bool = False  # False: the pick is only the closest thing in the list
+
+
+class ReleaseRanking(BaseModel):
+    title: str | None = None
+    year: int | None = None
+    episodic: bool = False  # a TV list: no size rules, so both choices are the same
+    runtime_minutes: int | None = None
+    runtime_from: Literal["you", "found", "assumed"] | None = None
+    releases: list[RankedRelease] = Field(default_factory=list)  # in the order of the pasted list
+    quality: ReleaseChoice  # about 7 GB
+    quality_plus: ReleaseChoice  # 12-20 GB
+
+
 # --------------------------------------------------------------------------- settings backup
 
 

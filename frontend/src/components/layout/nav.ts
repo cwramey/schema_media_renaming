@@ -1,4 +1,4 @@
-import { CircleHelp, Folder, History, House, Link2, PackageOpen, SlidersHorizontal, Tag, UserRound, type LucideIcon } from 'lucide-react';
+import { CircleHelp, Folder, History, House, Link2, PackageOpen, Scale, SlidersHorizontal, Tag, UserRound, type LucideIcon } from 'lucide-react';
 import type { SettingsTopic } from '@/lib/routes';
 
 export interface NavItem {
@@ -13,6 +13,7 @@ export interface NavItem {
 export const NAV: readonly NavItem[] = [
   { to: '/', label: 'Home', icon: House, end: true },
   { to: '/history', label: 'History', icon: History },
+  { to: '/compare', label: 'Compare', icon: Scale },
   { to: '/settings', label: 'Settings', icon: SlidersHorizontal },
 ];
 

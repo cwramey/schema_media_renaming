@@ -11,7 +11,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { ErrorBoundary } from '@/components/layout/ErrorBoundary';
 import { RouteFallback } from '@/components/layout/RouteFallback';
 import { NotFoundPage } from '@/components/layout/NotFoundPage';
-import { loadFormatBuilder, loadSettings, loadWorkspace } from '@/components/layout/preload';
+import { loadCompare, loadFormatBuilder, loadSettings, loadWorkspace } from '@/components/layout/preload';
 import { ServerUnreachable } from '@/features/auth/ServerUnreachable';
 import { LoginPage, SetupPage } from '@/features/auth/AuthPages';
 import { HomePage } from '@/features/home/HomePage';
@@ -21,6 +21,7 @@ import { LEGACY_REDIRECTS, settingsTabTarget } from '@/lib/routes';
 const WorkspacePage = lazy(loadWorkspace);
 const FormatBuilderPage = lazy(loadFormatBuilder);
 const SettingsPage = lazy(loadSettings);
+const ComparePage = lazy(loadCompare);
 
 const queryClient = createQueryClient();
 
@@ -59,6 +60,7 @@ function Root() {
             <Route element={<AppShell />}>
               <Route index element={<HomePage />} />
               <Route path="history" element={<HistoryPage />} />
+              <Route path="compare" element={<Lazy el={<ComparePage />} />} />
               <Route path="jobs/:id" element={<Lazy el={<WorkspacePage />} />} />
               <Route path="settings" element={<Lazy el={<SettingsPage />} />} />
               <Route path="settings/formula" element={<Lazy el={<FormatBuilderPage />} />} />

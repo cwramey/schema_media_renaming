@@ -427,3 +427,16 @@ def test_renewal_keeps_the_payload():
     assert signer.renewed(token) is None  # too fresh
     again = signer.renewed(token, older_than=0)
     assert again and signer.read(again) == payload
+
+
+def test_only_the_picture_reader_may_compile_webassembly(tmp_path, fakes):
+    from schema_app.main import create_app
+
+    dist = _dist(tmp_path)
+    (dist / "assets" / "ocr").mkdir()
+    (dist / "assets" / "ocr" / "worker.min-abc.js").write_text("1")
+    (dist / "assets" / "index-abc.js").write_text("1")
+    paths = ("/", "/assets/index-abc.js", "/assets/ocr/worker.min-abc.js", "/api/health")
+    with TestClient(create_app(make_config(tmp_path, static_dir=dist)), headers=CLIENT_HEADERS) as client:
+        policies = {path: client.get(path).headers["content-security-policy"] for path in paths}
+    assert [path for path in paths if "wasm-unsafe-eval" in policies[path]] == ["/assets/ocr/worker.min-abc.js"]

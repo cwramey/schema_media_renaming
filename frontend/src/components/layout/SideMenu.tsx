@@ -9,7 +9,9 @@ import { Mark, Wordtype } from '@/components/brand/Mark';
 import { openQuestions, serviceLines, serviceTitle, type ServiceLine } from '@/features/home/status';
 import { NAV, TOPICS } from './nav';
 
-const rowClass = 'flex min-h-[46px] items-center gap-[7px] rounded-[10px] px-2.5 py-2 font-medium transition-colors nav:gap-3 nav:px-3';
+// Phones have no room for four labels with an icon in front: there the icon sits on top.
+const rowClass =
+  'relative flex min-h-[46px] flex-1 flex-col items-center justify-center gap-0.5 rounded-[10px] px-1 py-1.5 text-sm font-medium transition-colors min-[520px]:flex-none min-[520px]:flex-row min-[520px]:gap-[7px] min-[520px]:px-2.5 min-[520px]:py-2 min-[520px]:text-base nav:gap-3 nav:px-3';
 const rowTone = (on: boolean) => (on ? 'bg-ink-850 text-ice-100' : 'text-mid hover:bg-ink-900 hover:text-ice-100');
 
 /** The menu beside every page; on narrow screens it is the header above it. */
@@ -39,13 +41,13 @@ export function SideMenu({ onAddFiles }: { onAddFiles: () => void }) {
             end={end}
             className={({ isActive }) =>
               // Beside the open Settings topics, the topic is the highlighted row.
-              cn(rowClass, 'flex-auto sm:flex-none', rowTone(isActive), isActive && onSettings && 'nav:bg-transparent')
+              cn(rowClass, rowTone(isActive), isActive && onSettings && 'nav:bg-transparent')
             }
           >
             <Icon className="h-5 w-5 shrink-0" aria-hidden />
-            <span className="min-w-0 flex-1">{label}</span>
+            <span className="min-w-0 min-[520px]:flex-1">{label}</span>
             {to === '/' && waiting > 0 && (
-              <span className="tabular min-w-[26px] rounded-full bg-[#FFBE73] px-2 py-px text-center text-sm font-semibold text-[#2A1A00]">
+              <span className="tabular absolute left-1/2 top-0.5 ml-2 min-w-[22px] rounded-full bg-[#FFBE73] px-1.5 text-center text-sm font-semibold text-[#2A1A00] min-[520px]:static min-[520px]:ml-0 min-[520px]:min-w-[26px] min-[520px]:px-2 min-[520px]:py-px">
                 {waiting > 999 ? '999+' : formatNumber(waiting)}
                 <span className="sr-only"> waiting for your answer</span>
               </span>

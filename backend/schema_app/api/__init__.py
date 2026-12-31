@@ -14,6 +14,7 @@ from schema_app.api import (
     home,
     jobs,
     operations,
+    releases,
     settings,
     watch,
     webhooks,
@@ -34,6 +35,7 @@ def build_api_router() -> APIRouter:
     api.include_router(jobs.router, tags=["jobs"], dependencies=protected)
     api.include_router(formats.router, tags=["formats"], dependencies=protected)
     api.include_router(operations.router, tags=["operations"], dependencies=protected)
+    api.include_router(releases.router, tags=["releases"], dependencies=protected)
     api.include_router(watch.router, tags=["watch"], dependencies=protected)
     api.include_router(settings.router, tags=["settings"], dependencies=protected)
     api.include_router(fs.router, tags=["fs"], dependencies=protected)

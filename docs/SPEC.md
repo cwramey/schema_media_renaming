@@ -324,6 +324,7 @@ All routes live under `/api`. Bodies are the `api_models.py` types. Errors use t
 | POST | `/preview` | `PreviewRequest` → `PreviewItem[]` | stateless; powers the format builder |
 | POST | `/parse` | `{"names":[…]}` → `ParsedMedia[]` | |
 | GET | `/search` | `?q&kind&year&provider` → `Candidate[]` | |
+| POST | `/releases/rank` | `{"text", "runtime_minutes"?}` → `ReleaseRanking` | which release of a pasted list to get (§6.6); 422 when the text names none |
 | GET / POST | `/formats` | → `FormatOut[]` / `FormatIn` → `FormatOut` | |
 | PUT / DELETE | `/formats/{id}` | `FormatIn` → `FormatOut` / 204 | builtin presets are read-only (409) |
 | GET | `/formats/catalog` | → `FormatCatalog` | bindings, methods, presets |
@@ -503,6 +504,23 @@ A failed move whose item is still in `error` shows once, as the item.
 * **Movies:** *The Quiet Meridian* (2019) · decoy *The Quiet Meridian Returns* (2022) · *Iron Orchard* (1987) and (2023) · *Paper Moons* (2004) · *Neon Requiem* (2021). Fake tmdb ids 700001–700006.
 * Episode titles are invented and plausible. The provider honors `language` (English only is fine).
 
+### 6.6 Comparing releases
+
+`core/releases.py` reads a pasted list (names, and sizes in the same line or the next) and holds each release against a codec cheat sheet. Tags come from the filename parser (§6.1).
+
+| | Best | Good | Okay | Last / skip |
+|---|---|---|---|---|
+| Picture | HEVC, Dolby Vision Profile 8 | HEVC, HDR10 / HDR10+ (also Dolby Vision Profile 5 / 7) | 1080p SDR, 10-bit first | 4K without HDR, 4K H.264, below 1080p |
+| Sound | DD+ 5.1 Atmos | DD+ 5.1, then AC-3 5.1 | DTS, DTS-HD MA | AAC; TrueHD without AC-3 / DD+ beside it |
+
+* **Dolby Vision profile** is rarely in a name. With HDR10 next to it, it counts as Profile 8; alone as Profile 5; in a remux as Profile 7.
+* **Size** gives two answers. *Quality*, the top choice: up to 9 GB, and 4K HDR only at 7 GB per 1 h 45 of film (4 GB per hour) or more, otherwise 1080p 10-bit is the better file. *Quality+*: 4K HDR at 12–20 GB. TV lists skip the size rules.
+* **Length** comes from the metadata provider (8 s at most), can be typed in, and is otherwise assumed to be 1 h 50 min.
+* **Out of the running:** cinema recordings, screeners, 3D, another year, and copies whose name lists only languages other than the metadata language and the film's own.
+* What a name leaves out is graded `unknown`, never guessed.
+
+**Pictures of a list** are read in the browser with Tesseract (`features/compare/readImage.ts`, loaded on first use, served from `/assets/ocr/`); the picture is not uploaded. Files under that path are the only ones sent with `'wasm-unsafe-eval'` in their Content-Security-Policy, so the reader's worker can run WebAssembly and the page can't. Links are not opened: the sites in question answer servers with a bot check.
+
 ---
 
 ## 7. Pipeline services and deployment
@@ -650,7 +668,7 @@ When two items in one batch render to the same destination, append ` - {vf}` plu
 * **Accessibility:** WCAG AA contrast, full keyboard support (`j/k` row navigation, `a` approve, `s` skip, `/` search, `Enter` open inspector, `⌘/Ctrl+Enter` execute), visible focus rings in `brand-sky`, and `prefers-reduced-motion` respected.
 
 ### 9.2 App shell and routes
-A side menu with the logo, **Add files**, Home (with the number of open questions), History, Settings (its topics unfold below it) and a small "Everything is working" box about the watch folders, the title source and the media servers. Below the `nav` breakpoint it becomes a header above the page.
+A side menu with the logo, **Add files**, Home (with the number of open questions), History, Compare, Settings (its topics unfold below it) and a small "Everything is working" box about the watch folders, the title source and the media servers. Below the `nav` breakpoint it becomes a header above the page.
 
 Wording is part of the design: every screen says in plain words what happened, what will happen next and what a button does. Terms such as "provider", "watch folder" or "conflict policy" stay in the API and the docs.
 
@@ -661,6 +679,7 @@ Wording is part of the design: every screen says in plain words what happened, w
 | any page + `?import=1` | **Add files** panel: server file browser (`/fs/list`), paste paths, kind/mode/format/destination options |
 | `/jobs/:id` | **Match workspace** (§9.3) |
 | `/history` | what Schema did, by day, a season folded into one line. A line opens to the old and new path, the reasons and Undo. Filters, search |
+| `/compare` | **Compare**: paste a list of releases or a screenshot of one; the copy to get for Quality (top choice, about 7 GB) and for Quality+ (4K HDR at 12–20 GB), with the reasons, and the whole list in order (§6.6) |
 | `/settings` | six topics (`#folders`, `#names`, `#asking`, `#moving`, `#connections`, `#account`; `#topic/setting` jumps to one setting), a search over all settings, and a panel describing what will happen to the next download. Rarely needed settings sit under **More options** |
 | `/settings/formula` | **Naming editor** (§9.4) |
 

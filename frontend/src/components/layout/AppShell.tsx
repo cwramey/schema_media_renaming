@@ -29,7 +29,7 @@ function Banners() {
   );
 }
 
-/** The menu (Home, History, Settings, Add files, service status) beside a scrolling page. */
+/** The menu (Home, History, Compare, Settings, Add files, service status) beside a scrolling page. */
 export function AppShell() {
   const { data } = useAuthStatus();
   const { pathname } = useLocation();

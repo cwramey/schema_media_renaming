@@ -47,6 +47,10 @@ DOCS_API = frozenset({"/api/docs", "/api/docs/oauth2-redirect", "/api/openapi.js
 # Poster CDNs of the metadata providers (TMDb, TheTVDB, TVmaze); the browser loads posters directly.
 POSTER_HOSTS = ("https://image.tmdb.org", "https://artworks.thetvdb.com", "https://static.tvmaze.com")
 
+# The picture reader of the Compare page: a worker and its data (frontend/vite.config.ts). A worker has the
+# policy of its own response, so compiling WebAssembly is allowed there and nowhere else.
+READER_PREFIX = "/assets/ocr/"
+
 _HOST_RE = re.compile(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?")
 _INLINE_SCRIPT_RE = re.compile(r"<script\b(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
 _INLINE_STYLE_RE = re.compile(r"<style\b[^>]*>(.*?)</style\s*>", re.IGNORECASE | re.DOTALL)
@@ -126,12 +130,15 @@ class RequestGuard:
         return not (docs_on and path in DOCS_API)
 
     def _headers(self, scope: Scope, api: bool) -> list[tuple[str, str]]:
+        csp = self.csp
+        if scope["path"].startswith(READER_PREFIX):
+            csp = csp.replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", 1)
         connect = "'self'"
         host = Headers(scope=scope).get("host", "")
         if _HOST_RE.fullmatch(host):
             connect += f" ws://{host} wss://{host}"  # older Safari doesn't count ws: as 'self'
         headers = [
-            ("Content-Security-Policy", f"{self.csp}; connect-src {connect}"),
+            ("Content-Security-Policy", f"{csp}; connect-src {connect}"),
             ("X-Frame-Options", "DENY"),
             ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),

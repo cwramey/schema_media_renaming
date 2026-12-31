@@ -66,6 +66,8 @@ import type {
   ProvidersOut,
   TrashInfo,
   ProviderStatus,
+  ReleaseRanking,
+  ReleaseRankRequest,
   StartNowRequest,
   StartNowResult,
   WatchFolderIn,
@@ -274,6 +276,15 @@ export const useHistory = (h: HistoryQuery) =>
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_before ?? undefined,
     placeholderData: keepPreviousData,
+  });
+
+/* ================================================================== compare releases */
+
+/** Which release of a pasted list to get. The page shows a failure itself. */
+export const useRankReleases = () =>
+  useMutation({
+    mutationFn: (body: ReleaseRankRequest) => api.post<ReleaseRanking>('/releases/rank', body),
+    meta: { silent: true },
   });
 
 /* ================================================================== jobs */

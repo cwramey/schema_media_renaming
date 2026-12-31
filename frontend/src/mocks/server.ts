@@ -16,8 +16,10 @@ import type {
   JobItemOut,
   MediaServerKind,
   PreviewRequest,
+  ReleaseRankRequest,
 } from '@/api/types';
 import { tokenize } from '@/lib/expr/tokenizer';
+import { rankReleases } from './compare';
 import { historyPage, homeAction, homeCompare, homeDismissAll, homeOut, resetHomeMock, startNow, undoOperation } from './home';
 import {
   bindings,
@@ -142,6 +144,7 @@ const routes: [string, RegExp, Handler][] = [
   ['POST', /^\/home\/refresh$/, () => ({ cleared: 0 })],
   ['POST', /^\/home\/dismiss-all$/, () => homeDismissAll()],
   ['POST', /^\/watch-folders\/(\d+)\/start-now$/, (m, o) => startNow(Number(m[1]), (o.body as { path?: string } | undefined)?.path)],
+  ['POST', /^\/releases\/rank$/, (_m, o) => rankReleases(o.body as ReleaseRankRequest)],
   ['GET', /^\/history$/, (_m, o) => historyPage(o.query)],
   ['GET', /^\/jobs$/, (_m, o) => {
     const { items: _i, ...j } = job();

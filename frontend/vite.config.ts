@@ -23,6 +23,17 @@ export default defineConfig({
     // No source maps in the build: the server would hand the readable source to anyone who asks.
     sourcemap: false,
     chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        // The picture reader of the Compare page has a folder of its own: only its worker may compile
+        // WebAssembly (see http_guard.py), and it asks for its data by the exact name "eng.traineddata.gz".
+        assetFileNames: ({ names }) => {
+          const name = names[0] ?? '';
+          if (name === 'eng.traineddata.gz') return 'assets/ocr/[hash]/[name][extname]';
+          return /^(?:worker\.min|tesseract-core.*)\.js$/.test(name) ? 'assets/ocr/[name]-[hash][extname]' : 'assets/[name]-[hash][extname]';
+        },
+      },
+    },
   },
   test: {
     environment: 'node',

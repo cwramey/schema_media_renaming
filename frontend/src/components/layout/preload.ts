@@ -5,8 +5,9 @@
 export const loadWorkspace = () => import('@/features/jobs/WorkspacePage');
 export const loadSettings = () => import('@/features/settings/SettingsPage');
 export const loadFormatBuilder = () => import('@/features/formats/FormatBuilderPage');
+export const loadCompare = () => import('@/features/compare/ComparePage');
 
-const LOADERS = [loadWorkspace, loadSettings, loadFormatBuilder];
+const LOADERS = [loadWorkspace, loadSettings, loadCompare, loadFormatBuilder];
 
 export function preloadRoutes(): () => void {
   const run = () => LOADERS.forEach((load) => void load().catch(() => undefined));

@@ -1007,6 +1007,61 @@ export interface HistoryPage {
   next_before: string | null;
 }
 
+/* ------------------------------------------------------------------ compare releases */
+
+/** last = last resort */
+export type ReleaseGradeName = 'best' | 'good' | 'okay' | 'last' | 'skip' | 'unknown';
+
+/** One property of a release, held against the codec cheat sheet. */
+export interface ReleaseGrade {
+  grade: ReleaseGradeName;
+  /** "4K, HEVC, Dolby Vision + HDR10+" */
+  label: string;
+  /** Why it got the grade, in one sentence. */
+  note: string;
+}
+
+export interface RankedRelease {
+  id: number;
+  name: string;
+  size_gb: number | null;
+  picture: ReleaseGrade;
+  sound: ReleaseGrade;
+  /** Null for episodes: the size rules are about films. */
+  quality_size: ReleaseGrade | null;
+  quality_plus_size: ReleaseGrade | null;
+  /** Out of the running, whatever its codecs. */
+  problem: string | null;
+  notes: string[];
+}
+
+export interface ReleaseChoice {
+  /** Release ids, best first. */
+  order: number[];
+  pick: number | null;
+  /** False: the pick is only the closest thing in the list. */
+  fits: boolean;
+}
+
+/** POST /releases/rank */
+export interface ReleaseRankRequest {
+  text: string;
+  runtime_minutes?: number | null;
+}
+
+export interface ReleaseRanking {
+  title: string | null;
+  year: number | null;
+  episodic: boolean;
+  runtime_minutes: number | null;
+  runtime_from: 'you' | 'found' | 'assumed' | null;
+  releases: RankedRelease[];
+  /** About 7 GB. */
+  quality: ReleaseChoice;
+  /** 12-20 GB. */
+  quality_plus: ReleaseChoice;
+}
+
 /* ------------------------------------------------------------------ WebSocket */
 
 export type WsMessage =

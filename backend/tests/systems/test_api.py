@@ -752,3 +752,21 @@ def test_websocket_item_updates_are_slim(env):
     final = updates[-1]
     assert final["status"] == "approved"
     assert final["candidate_count"] == 2 and final["candidates"][0]["reasons"] == []
+
+
+# --------------------------------------------------------------------------- compare releases
+
+
+def test_releases_rank(env):
+    text = "Film.2010.1080p.WEB-DL.10bit.DDP5.1.x265-A\t3 GB\nFilm.2010.2160p.WEB-DL.DV.HDR10.DDP5.1.Atmos.H265-B\t15 GB"
+    body = env.client.post("/api/releases/rank", json={"text": text, "runtime_minutes": 130}).json()
+    assert (body["quality"]["pick"], body["quality_plus"]["pick"]) == (0, 1)
+    assert (body["runtime_minutes"], body["runtime_from"]) == (130, "you")
+    assert env.client.post("/api/releases/rank", json={"text": "nothing here"}).status_code == 422
+    assert env.client.post("/api/releases/rank", json={"text": ""}).status_code == 422
+
+
+def test_releases_rank_works_without_the_film_details(env):
+    env.fakes.matcher.fail = True
+    body = env.client.post("/api/releases/rank", json={"text": "Film.2010.1080p.WEB.H264-A\t3 GB"}).json()
+    assert body["quality"]["pick"] == 0 and body["runtime_from"] == "assumed"
